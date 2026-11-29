@@ -394,3 +394,23 @@ def test_o_dca_nao_e_oferecido_na_conta_em_corretora():
     # a conta real nao entra no cartao que diz "paper"
     assert "k !== eu && k !== 'R'" in s
 
+
+
+def test_filtro_do_diario_tem_chave_rapida_e_desligar_pede_confirmacao():
+    """[TD-1] O dono liga e desliga o `tendencia_filtro` a mao, olhando o mercado (pedido de
+    29/11). O botao e atalho para a MESMA chave do editor: grava so ela, pelo POST /config (catalogo
+    + auditoria), num lugar so (comum.js). Desligar afrouxa e passa pelo dialogo ANTES de gravar;
+    ligar aperta e e imediato. Com o filtro desligado o aviso fica no topo de toda tela: estado
+    frouxo ligado a mao nao pode ficar esquecido."""
+    comum = _ler(WEB, "app", "comum.js")
+    assert "A.api('/config', { tendencia_filtro: liga ? 'd1' : 'off' })" in comum
+    ap = _ler(VIEWS, "apollo.js")
+    assert 'id="ap-filtro"' in ap and "t.id === 'ap-filtro'" in ap
+    m = re.search(r"async function alternaFiltro\(.*?\n  \}\n", ap, re.S)
+    assert m, "apollo.js sem alternaFiltro"
+    corpo = m.group(0)
+    assert (corpo.index("if (lig) {") < corpo.index("A.dialogo(") < corpo.index("if (!ok) return;")
+            < corpo.index("A.filtro.gravar(!lig)"))
+    assert "'/config'" not in corpo                    # a gravacao mora num lugar so
+    assert 'id="filtro-off" href="#apollo" hidden' in _ler(WEB, "index.html")
+    assert "$('filtro-off').hidden = A.filtro.ligado(e);" in _ler(WEB, "app", "casca.js")

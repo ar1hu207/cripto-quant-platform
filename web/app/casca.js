@@ -311,6 +311,9 @@
     chip.className = 'modo-conta' + (valendo ? ' real' : '');
     chip.textContent = md === 'demo' ? 'demo da Binance' : seco ? 'Binance · dry-run' : 'dinheiro real';
     document.body.classList.toggle('modo-real', valendo);
+    /* o filtro do diário desligado fica escrito no topo de toda tela: é estado frouxo, ligado à mão
+       pelo dono, e o que ele não pode é ficar esquecido assim (o botão mora no Status do Apollo) */
+    $('filtro-off').hidden = A.filtro.ligado(e);
     $('foot-modo').textContent = md === 'papel' ? 'paper trading: dinheiro fictício, preço real da Binance'
       : md === 'demo' ? 'conta demo da Binance: ordens de verdade, dinheiro de teste'
       : seco ? 'conta real em dry-run: lê a Binance e não envia ordem'

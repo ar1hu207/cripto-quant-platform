@@ -154,3 +154,21 @@ def test_push_saiu_do_em_construcao():
     js = _ler(WEB, "app", "m", "app.js")
     assert "cad('Push no celular'" not in js
     assert 'id="nt-st"' in js
+
+
+def test_desligar_o_filtro_do_diario_no_celular_passa_pelo_arraste():
+    """[TD-1] A chave rapida do filtro do diario: desligar afrouxa (o Apollo passa a abrir contra a
+    tendencia) e so grava depois do arraste; ligar aperta e e imediato, como o pausar. A gravacao e
+    a do comum.js, a mesma do computador."""
+    js = _ler(WEB, "app", "m", "app.js")
+    m = re.search(r"async function alternaFiltro\(.*?\n  \}\n", js, re.S)
+    assert m, "m/app.js sem alternaFiltro"
+    corpo = m.group(0)
+    assert (corpo.index("if (lig) {") < corpo.index("Arraste para desligar")
+            < corpo.index("A.filtro.gravar(!lig)"))
+    assert "'/config'" not in corpo
+    assert 'id="a-ftg"' in js and "$('a-ftg').addEventListener('click', alternaFiltro);" in js
+    # desligado, o aviso fica no topo de toda tela (o cabecalho e o mesmo em todas)
+    assert 'class="filtro-bar" id="m-filtro" href="#apollo" hidden' in js
+    assert "fb.hidden = A.filtro.ligado(e);" in js
+    assert ".filtro-bar[hidden]{display:none}" in _ler(WEB, "m.html")

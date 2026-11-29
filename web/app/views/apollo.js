@@ -64,6 +64,13 @@
   '.v-apollo .chat-in input{flex:1;min-width:0;background:none;border:0;color:var(--mute);font:inherit}' +
   '.v-apollo .notes{font-family:var(--f-mono);font-size:11px;color:var(--mute);line-height:1.6;margin-top:10px}' +
   '.v-apollo .st-acts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}' +
+  /* a chave do filtro do diário: âmbar quando desligado, para o estado frouxo nunca parecer o normal */
+  '.v-apollo .ind-filtro{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel2);margin-top:14px;font-size:12.5px}' +
+  '.v-apollo .ind-filtro.is-off{border-color:rgba(var(--warn-rgb),.55);background:rgba(var(--warn-rgb),.08)}' +
+  '.v-apollo .ind-filtro b{display:block;font-size:13px}' +
+  '.v-apollo .ind-filtro .ft{display:block;color:var(--txt2);line-height:1.45}' +
+  '.v-apollo .ind-filtro.is-off .ft{color:var(--warn)}' +
+  '.v-apollo .ind-filtro .fb{grid-column:1/-1;font-family:var(--f-mono);font-size:11px;color:var(--mute);overflow-wrap:anywhere}' +
   /* grupos recolhíveis: fechados por padrão; o que você abriu fica aberto entre visitas (localStorage) */
   '.v-apollo .cfg-head-acts{display:flex;gap:6px;align-items:center;flex-wrap:wrap}' +
   '.v-apollo .cfg-g{border:1px solid var(--line);border-radius:12px;background:var(--panel2);margin-top:8px}' +
@@ -129,6 +136,7 @@
         '<label class="chat-in"><input disabled placeholder="Fale com o Apollo…" aria-label="Mensagem (em breve)"><span class="soon">em breve</span></label>' +
         '<div class="notes">· chat e voz ainda não estão no ar (o push já está, no app do celular) · o Apollo só executa o que a régua autorizou: conversa não cria regra nova</div></article>' +
       '<article class="card"><div class="card-head"><h2 class="h2">Status</h2><span class="state" id="ap-st-chip">—</span></div><dl class="kv" id="ap-st"></dl>' +
+        '<div class="ind-filtro" id="ap-filtro-box"><div><b>Filtro do diário</b><span class="ft" id="ap-filtro-t">—</span></div><button type="button" class="btn sm" id="ap-filtro">—</button><span class="fb" id="ap-filtro-b" hidden></span></div>' +
         '<div class="st-acts"><button type="button" class="btn" id="ap-auto">—</button><button type="button" class="btn danger" id="ap-panico">Pânico</button></div>' +
         '<div class="notes">Pausar desliga só a abertura nova: posições abertas seguem com stop e trailing. Pânico desliga e fecha tudo a mercado.</div></article>' +
     '</section>' +
@@ -225,6 +233,41 @@
     }
     try { await A.api('/auto', { auto_trade: liga ? '1' : '0' }); A.toast(liga ? 'Apollo ligado' : 'Apollo pausado: posições abertas seguem com stop'); addTl(liga ? 'Fui <b>ligado</b> por você.' : 'Fui <b>pausado</b> por você.'); A.carregar(); }
     catch (err) { A.toast('Erro: ' + A.erroTxt(err), 'neg'); }
+  }
+
+  /* ---------- filtro do diário: a chave rápida (regra e gravação em app/comum.js, A.filtro) ---------- */
+  function filtro(e) {
+    var md = A.filtro.modo(e), lig = md !== 'off', b = $('ap-filtro');
+    /* "desde quando": a linha mais recente da auditoria desta chave, se ela ainda descreve o valor de agora */
+    var l = (S.aud || []).filter(function (x) { return x.chave === 'tendencia_filtro'; })[0];
+    var desde = l && String(l.valor_novo) === md ? ' · desde ' + A.ddmm(l.ts) + ' ' + A.hhmm(l.ts) : '';
+    $('ap-filtro-box').className = 'ind-filtro' + (lig ? '' : ' is-off');
+    $('ap-filtro-t').innerHTML = (lig ? 'ligado' + (md === 'd2' ? ' (d2)' : '') + ' · só abre a favor da tendência do diário' : 'DESLIGADO · abre também contra a tendência do diário') + desde;
+    b.textContent = lig ? 'Desligar' : 'Ligar'; b.className = 'btn sm ' + (lig ? 'ghost' : 'primary');
+    b.setAttribute('aria-label', (lig ? 'Desligar' : 'Ligar') + ' o filtro do diário');
+    var bar = lig ? A.filtro.barrados(e) : [], fb = $('ap-filtro-b');
+    fb.hidden = !bar.length; fb.textContent = bar.length ? 'segurou no último ciclo: ' + bar.map(F.par).join(', ') : '';
+  }
+  async function alternaFiltro() {
+    var e = A.estado; if (!e) return; var md = A.filtro.modo(e), lig = md !== 'off';
+    /* Desligar afrouxa (o Apollo passa a abrir o que o filtro segurava): pede confirmação, com o que muda
+       na tela. Ligar aperta, e apertar não pede nada (CLAUDE.md §2), como o Pausar. */
+    if (lig) {
+      var bar = A.filtro.barrados(e), real = A.modo() === 'binance' && String((e.config || {}).corretora_dry_run) !== '1';
+      var ok = await A.dialogo({ titulo: 'Desligar o filtro do diário', ok: 'Desligar o filtro', perigo: real,
+        corpo: '<p>O Apollo passa a abrir <b>contra a tendência do diário</b> na <b>' + A.NOME_CONTA + '</b>: LONG com o diário em baixa, SHORT com o diário em alta. Vale no próximo ciclo, inclusive para os sinais que já estão na fila.</p>' +
+          '<div class="diff"><div><span>' + nome('tendencia_filtro') + '</span><span>' + A.esc(md) + ' → <b>off</b></span></div>' +
+          (bar.length ? '<div><span>Segurados agora pelo filtro</span><b>' + A.esc(bar.map(F.par).join(', ')) + '</b></div>' : '') + '</div>' +
+          '<div class="aviso' + (real ? ' neg' : '') + '">' + (real ? 'Esta conta opera dinheiro real. ' : '') + 'Religar não fecha o que já abriu: a posição contra a tendência segue com stop e trailing até sair.</div>' });
+      if (!ok) return;
+    }
+    try {
+      await A.filtro.gravar(!lig);
+      if (S) delete S.mudancas.tendencia_filtro;      /* o que estava pendente no editor para esta chave já não vale */
+      A.toast(lig ? 'Filtro do diário desligado: o Apollo abre contra a tendência' : 'Filtro do diário ligado: só a favor da tendência', lig ? 'warn' : undefined);
+      addTl(lig ? 'Filtro do diário <b>desligado</b> por você: passo a abrir também contra a tendência.' : 'Filtro do diário <b>ligado</b> por você: só abro a favor da tendência.');
+      await A.carregar(); if (S) auditoria();
+    } catch (err) { A.toast('Recusado: ' + A.erroTxt(err), 'neg'); }
   }
 
   /* ---------- editor de config ---------- */
@@ -358,12 +401,13 @@
         return '<li><span class="o">' + A.esc(String(l.ts).slice(0, 16)) + '</span><span><b>' + A.esc(l.chave) + '</b> ' + (seg ? '(segredo, valor oculto)' : A.esc(l.valor_antigo == null ? '∅' : l.valor_antigo) + ' → ' + A.esc(l.valor_novo)) + ' <span class="o">· ' + A.esc(l.origem || '') + '</span></span></li>';
       }).join('') : '<li class="mute">Nenhuma mudança registrada.</li>';
       $('ap-aud-nota').textContent = a.nota || '';
+      S.aud = a.linhas || []; if (S.estado) filtro(S.estado);      /* o "desde quando" do filtro sai daqui */
     } catch (err) { if (S) $('ap-aud').innerHTML = '<li class="mute">Não consegui ler a auditoria.</li>'; }
   }
 
   function render(e) {
     if (!S) return; var primeira = !S.estado; S.estado = e;
-    hero(e); status(e); trava(e);
+    hero(e); status(e); trava(e); filtro(e);
     /* o editor NÃO é redesenhado a cada poll: apagaria o que você está digitando. Só quando a config
        gravada muda por fora (outra aba, o auto, o pânico). */
     var ass = JSON.stringify(e.config || {});
@@ -385,6 +429,7 @@
         var t = ev.target.closest('button'); if (!t || !S) return;
         if (t.id === 'ap-chamar') chamar();
         else if (t.id === 'ap-auto') toggleAuto();
+        else if (t.id === 'ap-filtro') alternaFiltro();
         else if (t.id === 'ap-panico') A.panico();
         else if (t.id === 'ap-salvar') salvar();
         else if (t.id === 'ap-desfaz') { S.mudancas = {}; editor(); }
