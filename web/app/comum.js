@@ -109,6 +109,23 @@
     if (ant !== undefined && ant !== valor && !A.RM) { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
   };
 
+  /* ================= filtro do diário [TD-1]: a chave rápida =================
+     O dono liga e desliga o `tendencia_filtro` à mão, olhando o mercado (pedido de 29/11): desligado, o
+     Apollo abre também contra a tendência do diário; ligado, só a favor. É a MESMA chave do editor de
+     config, gravada pelo mesmo POST /config (validado pelo catálogo, registrado na auditoria): o botão
+     encurta o caminho, não cria rota nem regra. Mora aqui porque as duas casas têm o botão, e as duas
+     precisam ler o estado e gravar igual.
+     Religar volta sempre ao `d1`, o modo medido (T38, T70) e o de todas as contas; quem quiser o `d2`
+     escolhe no editor do computador. Chave ausente no /estado (backend antigo) conta como desligado, que é
+     como o autotrader a lê. */
+  A.filtro = {
+    modo: function (e) { var v = String(((e || A.estado || {}).config || {}).tendencia_filtro || 'off').toLowerCase(); return v === 'd1' || v === 'd2' ? v : 'off'; },
+    ligado: function (e) { return A.filtro.modo(e) !== 'off'; },
+    /* os candidatos que o filtro segurou no último ciclo do auto (`contra_tendencia` do autotrader) */
+    barrados: function (e) { var l = ((e || A.estado || {}).auto || {}).contra_tendencia; return Array.isArray(l) ? l : []; },
+    gravar: function (liga) { return A.api('/config', { tendencia_filtro: liga ? 'd1' : 'off' }); }
+  };
+
   /* ================= pânico na conta em corretora ================= */
   /* [LIVE-6] O que o pânico NÃO resolveu, item por item. No papel só uma posição pode falhar ao fechar;
      na conta em corretora a falha pode ser uma posição, uma ordem que não cancelou ou a varredura da

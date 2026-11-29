@@ -210,6 +210,21 @@
     try { await A.api('/auto', { auto_trade: on ? '0' : '1' }); A.toast(on ? 'Apollo pausado: posições abertas seguem com stop' : 'Apollo ligado'); A.carregar(); }
     catch (err) { A.toast('Erro: ' + A.erroTxt(err), 'neg'); if (tela && tela.update) tela.update(A.estado); }
   }
+  /* [TD-1] A chave rápida do filtro do diário (regra e gravação no app/comum.js, A.filtro). Desligar afrouxa
+     (o Apollo passa a abrir contra a tendência) e pede o arraste; ligar aperta e é imediato, como o pausar. */
+  async function alternaFiltro() {
+    var e = A.estado; if (!e) return; var lig = A.filtro.ligado(e);
+    if (lig) {
+      var bar = A.filtro.barrados(e), real = A.modo() === 'binance' && String((e.config || {}).corretora_dry_run) !== '1';
+      var corpo = '<p class="note">O Apollo passa a abrir <b>contra a tendência do diário</b> na <b>' + NOME_CONTA + '</b>: LONG com o diário em baixa, SHORT com o diário em alta. Vale no próximo ciclo, inclusive para os sinais que já estão na fila.</p>' +
+        '<div class="diff"><div><span>filtro do diário</span><span>' + esc(A.filtro.modo(e)) + ' → <b>off</b></span></div>' +
+        (bar.length ? '<div><span>segurados agora</span><b>' + esc(bar.map(F.base).join(', ')) + '</b></div>' : '') + '</div>' +
+        '<p class="note">' + (real ? '<b class="neg">Esta conta opera dinheiro real.</b> ' : '') + 'Religar não fecha o que já abriu: a posição contra a tendência segue com stop e trailing até sair.</p>';
+      if (!(await sheet({ titulo: 'Desligar o filtro do diário', corpo: corpo, perigo: real, slide: { txt: 'Arraste para desligar', perigo: real } }))) { if (tela && tela.update) tela.update(A.estado); return; }
+    }
+    try { await A.filtro.gravar(!lig); A.toast(lig ? 'Filtro do diário desligado: o Apollo abre contra a tendência' : 'Filtro do diário ligado: só a favor da tendência', lig ? 'warn' : undefined); A.carregar(); }
+    catch (err) { A.toast('Recusado: ' + A.erroTxt(err), 'neg'); if (tela && tela.update) tela.update(A.estado); }
+  }
   function levTxt(cfg) { return cfg.auto_lev_modo === 'fixo' ? cfg.alavancagem_padrao + 'x fixa' : cfg.auto_lev_modo === 'risco' ? 'pela conta (' + cfg.auto_lev_min + '–' + cfg.auto_lev_max + 'x)' : 'por convicção (' + cfg.auto_lev_min + '–' + cfg.auto_lev_max + 'x)'; }
   async function trocaContaSheet() {
     /* [AB-2] três contas não cabem com o papel escrito dentro do botão: o botão leva o nome e o
@@ -233,7 +248,8 @@
       (o.semConta ? '' : '<button type="button" class="acct" data-acao="conta" aria-label="Conta: ' + NOME_CONTA + '. Trocar"><span class="avatar">' + A.CONTA + '</span>' + NOME_CONTA + '</button>') +
       '<button type="button" class="ib danger" data-acao="panico" aria-label="Pânico">' + ic('panico') + '</button></div>' +
       '<div class="conn" id="m-conn"><span class="led off"></span><span class="modo" hidden></span><span>conectando…</span></div>' +
-      '<div class="offline-bar" role="status">' + ic('alerta') + '<span id="m-off-txt">backend offline · reconectando. Os números abaixo são do último retrato.</span></div>';
+      '<div class="offline-bar" role="status">' + ic('alerta') + '<span id="m-off-txt">backend offline · reconectando. Os números abaixo são do último retrato.</span></div>' +
+      '<a class="filtro-bar" id="m-filtro" href="#apollo" hidden>' + ic('alerta') + '<span>Filtro do diário desligado: o Apollo abre também contra a tendência. Toque para ir à chave.</span></a>';
   }
   function pintaConn() {
     var el = $('m-conn'); if (!el) return;
@@ -244,6 +260,9 @@
     var h = M.health, vivo = h ? h.status === 'ok' : true;
     led.className = 'led' + (vivo ? '' : ' bad');
     t.textContent = (vivo ? 'ao vivo' : 'ciclo parado') + (h && h.ciclo_ha_s != null ? ' · ciclo há ' + Math.round(h.ciclo_ha_s) + ' s' : '') + ' · Apollo ' + (on ? 'ligado' : 'desligado');
+    /* o filtro do diário desligado fica escrito no topo de toda tela, como o chip do computador: é
+       estado frouxo ligado à mão, e não pode ficar esquecido assim */
+    var fb = $('m-filtro'); if (fb) fb.hidden = A.filtro.ligado(e);
   }
   A.on('estado', pintaConn); A.on('online', pintaConn);
   A.on('offline', function (m) { var t = $('m-off-txt'); if (t) t.textContent = 'backend offline (' + m + ') · reconectando a cada 3 s. Os números abaixo são do último retrato.'; pintaConn(); });
@@ -553,7 +572,8 @@
     tab: 'apollo', titulo: 'Apollo',
     html: function () {
       return mh('Apollo') +
-        '<section class="m-card" style="gap:0;padding:4px 14px"><div class="m-row"><span class="k" style="color:var(--txt)">Auto-trade<small id="a-st">—</small></span><button type="button" class="tgl" role="switch" aria-checked="false" aria-label="Auto-trade" id="a-tgl"><span class="sw-t"></span></button></div><div id="a-kv"></div></section>' +
+        '<section class="m-card" style="gap:0;padding:4px 14px"><div class="m-row"><span class="k" style="color:var(--txt)">Auto-trade<small id="a-st">—</small></span><button type="button" class="tgl" role="switch" aria-checked="false" aria-label="Auto-trade" id="a-tgl"><span class="sw-t"></span></button></div>' +
+        '<div class="m-row"><span class="k" style="color:var(--txt)">Filtro do diário<small id="a-fst">—</small></span><button type="button" class="tgl" role="switch" aria-checked="false" aria-label="Filtro do diário" id="a-ftg"><span class="sw-t"></span></button></div><div id="a-kv"></div></section>' +
         '<section class="m-card"><h5>Guardas</h5><div id="a-g"></div><div id="a-trava"></div><div id="a-risco"></div></section>' +
         '<div id="a-ord-w" hidden><div class="m-sec"><h5 id="a-ord-h">Ordens descansando</h5></div><div id="a-ord" style="display:grid;gap:8px;margin-top:8px"></div></div>' +
         '<section class="m-card"><h5>Pânico</h5><p class="note" id="a-pan-n"></p>' + slideHtml('Arraste para o pânico', true, 'a-pan') + '</section>' +
@@ -561,6 +581,7 @@
     },
     init: function () {
       $('a-tgl').addEventListener('click', alternaAuto);
+      $('a-ftg').addEventListener('click', alternaFiltro);
       /* o cartão já mostra o que o pânico faz (o mesmo resumo do sheet do topo); o arraste aqui executa.
          Depois de feito, o knob volta para o começo em 2 s: a aba continua sendo a do pânico. */
       armaSlide($('a-pan'), async function () {
@@ -573,6 +594,10 @@
       var cfg = e.config || {}, on = String(cfg.auto_trade) === '1', h = M.health;
       $('a-tgl').setAttribute('aria-checked', on ? 'true' : 'false');
       $('a-st').textContent = on ? 'ligado · abre e fecha sozinho' : 'desligado · só você abre posição';
+      var fl = A.filtro.ligado(e), bar = fl ? A.filtro.barrados(e) : [], fs = $('a-fst');
+      $('a-ftg').setAttribute('aria-checked', fl ? 'true' : 'false');
+      fs.textContent = fl ? 'ligado · só a favor da tendência' + (bar.length ? ' · segurou ' + bar.map(F.base).join(', ') : '') : 'DESLIGADO · abre contra a tendência';
+      fs.style.color = fl ? '' : 'var(--warn)';
       $('a-kv').innerHTML = row('Execução', cfg.exec_modo === 'post_only' ? 'post-only' : 'mercado') + row('Risco por trade', F.f2((parseFloat(cfg.risco_por_trade) || 0) * 100) + '%') +
         row('Alavancagem', esc(levTxt(cfg))) + row('Convicção mínima', esc(cfg.auto_conviccao_min)) + row('Máx. posições', esc(cfg.auto_max_posicoes)) +
         row('Última ação', esc(F.decBR(ultimaAcao(e)))) + row('Ciclo do worker', h && h.ciclo_ha_s != null ? 'há ' + Math.round(h.ciclo_ha_s) + ' s' : '—');
