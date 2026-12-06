@@ -192,6 +192,36 @@ def test_risco_posicao(banco, valor, lev, entrada, stop, esperado):
     assert simulador._risco_posicao(valor, lev, entrada, stop) == pytest.approx(esperado)
 
 
+@pytest.mark.parametrize("direcao,entrada,stop,esperado", [
+    ("LONG", 100.0, 98.0, 10.0),        # stop do lado da perda: igual ao `abs()`
+    ("SHORT", 100.0, 102.0, 10.0),
+    ("LONG", 100.0, 100.0, 0.0),        # zero a zero: nao perde nada
+    ("SHORT", 100.0, 100.0, 0.0),
+    ("LONG", 100.0, 105.0, 0.0),        # stop no lucro: se bater, fecha ganhando
+    ("SHORT", 100.0, 95.0, 0.0),
+    ("SHORT", 100.0, 120.0, 50.0),      # liquidacao antes do stop: capado na margem
+    ("LONG", 100.0, None, 50.0),        # sem stop: a margem inteira, com ou sem direcao
+])
+def test_risco_posicao_com_direcao_e_a_perda_possivel(banco, direcao, entrada, stop, esperado):
+    """Com `direcao`, `_risco_posicao` mede o que a posicao ainda pode PERDER. Stop no zero a
+    zero ou no lucro conta 0. Sem `direcao` continua a distancia (os casos de cima), que e o
+    risco da abertura: o tamanho e o R de cada trade nao mudam."""
+    assert simulador._risco_posicao(50.0, 10, entrada, stop, direcao) == pytest.approx(esperado)
+
+
+def test_teto_nao_conta_como_risco_o_stop_que_ja_esta_no_lucro(banco):
+    """O caso da D em 05/12: posicoes que andaram, com o stop ja no lucro, enchiam o teto com
+    "risco" que nao existe, e o bot recusava toda entrada nova. Uma venda a 100 com stop em 95
+    fecha com lucro se o stop bater; antes o teto somava |100 - 95| como perda."""
+    semear_posicao(ativo="ETH/USDT", direcao="SHORT", entrada=100.0, stop=95.0, valor_reais=50.0, alavancagem=10)
+    semear_posicao(ativo="SOL/USDT", direcao="LONG", entrada=100.0, stop=104.0, valor_reais=50.0, alavancagem=10)
+    semear_posicao(ativo="ADA/USDT", direcao="LONG", entrada=100.0, stop=100.0, valor_reais=50.0, alavancagem=10)
+    semear_posicao(ativo="BTC/USDT", direcao="SHORT", entrada=100.0, stop=102.0, valor_reais=50.0, alavancagem=10)
+    g = simulador.guarda_risco()
+    assert g["n_abertas"] == 4
+    assert g["risco_aberto_rs"] == 10.0          # so a ultima pode perder: 50 x 10 x 2%
+
+
 # ---------------------------------------------------------------- [P1-8] em profundidade
 
 def test_config_invalida_no_banco_nao_derruba_a_guarda(banco):

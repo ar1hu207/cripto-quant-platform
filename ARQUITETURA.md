@@ -173,7 +173,7 @@ Três tetos e uma geometria, avaliados em pontos diferentes de propósito.
 | Guarda | Onde | Mede |
 |---|---|---|
 | **Trava diária** (sticky) | `simulador.py:135-173` | equity de agora **vs. equity do início do dia** |
-| **Teto de risco aberto** | `simulador.py:223-231` | soma do risco-até-o-stop das abertas |
+| **Teto de risco aberto** | `simulador.py:223-231` | soma do que as abertas ainda podem **perder** até o stop (stop no zero a zero ou no lucro conta 0, desde 06/12) |
 | **Teto de margem** | `simulador.py:232-237` | soma de `valor_reais` vs. `banca × exposicao_max` |
 | **Geometria stop×liquidação** (`P1-12`) | `simulador.py:195-215` | a liquidação vem **antes** do stop? |
 

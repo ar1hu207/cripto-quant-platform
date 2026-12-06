@@ -205,13 +205,28 @@ def _pnl(pos, preco_saida, cfg=None):
     return pnl, taxa, move
 
 
-def _risco_posicao(valor_reais, alavancagem, entrada, stop):
+def _risco_posicao(valor_reais, alavancagem, entrada, stop, direcao=None):
     """Risco-até-o-stop de uma posição (perda se o stop bater), capado pela margem —
-    se a liquidação vem antes do stop, a perda real é a margem inteira."""
+    se a liquidação vem antes do stop, a perda real é a margem inteira.
+
+    Com `direcao` (LONG/SHORT) é a PERDA possível: stop no zero a zero ou do lado do lucro
+    devolve 0, porque se ele bater a posição fecha sem perda. É assim que os tetos somam o que
+    está aberto (`guarda_risco`, `_checar_tetos`). Sem `direcao` é a distância, `abs()`: é o
+    risco da ABERTURA (tamanho, `risco_inicial`, R), onde o stop está sempre do lado da perda.
+
+    Por que o teto passa `direcao`: com `abs()` um stop que o trailing ou o TP já puseram no
+    lucro contava como risco, e quanto mais a posição andava, mais "risco" ela ocupava. Em
+    05/12 a D tinha risco real 0 e o teto via 706 contra 451: nenhuma entrada no dia."""
     valor_reais = valor_reais or 0
     if not stop or not entrada:                       # sem stop -> perda máxima = a margem
         return valor_reais
-    sd = abs(entrada - stop) / entrada
+    if direcao in ("LONG", "SHORT"):
+        perda = (entrada - stop) if direcao == "LONG" else (stop - entrada)
+        if perda <= 0:                                # stop no zero a zero ou no lucro
+            return 0.0
+        sd = perda / entrada
+    else:
+        sd = abs(entrada - stop) / entrada
     return min(valor_reais * alavancagem * sd, valor_reais)
 
 
@@ -233,7 +248,7 @@ def guarda_risco():
         banca = dict(con.execute("SELECT * FROM banca WHERE id=1").fetchone())
         unreal = con.execute("SELECT COALESCE(SUM(pnl),0) FROM posicoes WHERE status='aberta'").fetchone()[0] or 0
         margem = con.execute("SELECT COALESCE(SUM(valor_reais),0) FROM posicoes WHERE status='aberta'").fetchone()[0] or 0
-        abertas = [dict(r) for r in con.execute("SELECT valor_reais,alavancagem,entrada,stop "
+        abertas = [dict(r) for r in con.execute("SELECT valor_reais,alavancagem,entrada,stop,direcao "
                                                  "FROM posicoes WHERE status='aberta'")]
         realizado = con.execute("SELECT COALESCE(SUM(pnl_reais),0) FROM trades "
                                 "WHERE substr(fechado_em,1,10)=?", (hoje,)).fetchone()[0] or 0
@@ -243,7 +258,8 @@ def guarda_risco():
     equity_inicio = eqrow["equity_total"] if eqrow else equity_atual    # baseline do dia (vs início do dia)
     pnl_dia = equity_atual - equity_inicio
     limite_rs = equity_inicio * lim
-    risco_aberto = sum(_risco_posicao(p["valor_reais"], p["alavancagem"], p["entrada"], p["stop"]) for p in abertas)
+    risco_aberto = sum(_risco_posicao(p["valor_reais"], p["alavancagem"], p["entrada"], p["stop"], p["direcao"])
+                       for p in abertas)
     teto_ab = equity_inicio * lim_ab if lim_ab > 0 else None            # <=0 => sem teto
     # trava STICKY: uma vez acionada no dia, fica travada até a virada (não destrava se o unreal recupera)
     # `pnl_dia < 0` só muda o caso `limite_perda_dia=0`, que o catálogo documenta como "trava no
@@ -323,13 +339,13 @@ def _checar_tetos(con, g, valor_reais, risco_novo, exp_max, exige_auto=False):
     """
     if exige_auto and not _auto_ligado(con):
         raise ValueError("auto-trader desligado durante o ciclo — entrada do bot cancelada")
-    abertas = ([dict(r) for r in con.execute("SELECT valor_reais,alavancagem,entrada,stop "
+    abertas = ([dict(r) for r in con.execute("SELECT valor_reais,alavancagem,entrada,stop,direcao "
                                              "FROM posicoes WHERE status='aberta'")]
                + _pendentes(con))
     banca_atual = con.execute("SELECT atual FROM banca WHERE id=1").fetchone()["atual"]
     if g["risco_aberto_max_rs"] is not None:              # teto de risco-até-o-stop (recalc dentro do lock)
-        risco_ja = sum(_risco_posicao(p["valor_reais"], p["alavancagem"], p["entrada"], p["stop"])
-                       for p in abertas)
+        risco_ja = sum(_risco_posicao(p["valor_reais"], p["alavancagem"], p["entrada"], p["stop"],
+                                      p["direcao"]) for p in abertas)
         if risco_ja + risco_novo > g["risco_aberto_max_rs"]:
             raise ValueError(f"teto de risco aberto — exposição passaria o limite "
                              f"(R${risco_ja:.2f} + R${risco_novo:.2f} > R${g['risco_aberto_max_rs']:.2f})")
@@ -439,8 +455,8 @@ def _pendentes(con):
     """[EX-1] Ordens pendentes no formato de posicao, para os tetos as somarem sem saber a
     diferenca. `preco_limite` faz as vezes de `entrada` porque e onde a posicao vai nascer."""
     return [{"valor_reais": r["valor_reais"], "alavancagem": r["alavancagem"],
-             "entrada": r["preco_limite"], "stop": r["stop"]}
-            for r in con.execute("SELECT valor_reais,alavancagem,preco_limite,stop "
+             "entrada": r["preco_limite"], "stop": r["stop"], "direcao": r["direcao"]}
+            for r in con.execute("SELECT valor_reais,alavancagem,preco_limite,stop,direcao "
                                  "FROM ordens WHERE status='pendente'")]
 
 

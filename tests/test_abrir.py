@@ -142,6 +142,28 @@ def test_o_teto_soma_o_que_ja_esta_aberto_ao_candidato(banco, sem_rede):
     assert len(db.listar("posicoes", 10, "WHERE status='aberta'")) == 2
 
 
+def test_stop_no_lucro_nao_ocupa_o_teto(banco, sem_rede):
+    """R$18 de teto e uma venda aberta que andou: entrada 100, stop ja em 95 (no lucro). Pelo
+    `abs()` ela ocupava R$25 e o teto recusava qualquer entrada; a perda possivel dela e zero,
+    entao um candidato de R$10 cabe. Isso nao afrouxa o teto: so o risco real conta."""
+    db.set_config("risco_aberto_max", "0.018")
+    semear_posicao(ativo="ETH/USDT", direcao="SHORT", entrada=100.0, stop=95.0, valor_reais=50.0, alavancagem=10)
+    sid = semear_sinal(preco=100.0, stop=98.0)           # 2% x 10x x 50 = R$10 <= 18
+    simulador.abrir(sid, 50.0, 10)
+    assert len(db.listar("posicoes", 10, "WHERE status='aberta'")) == 2
+
+
+def test_stop_do_lado_da_perda_continua_ocupando_o_teto(banco, sem_rede):
+    """O mesmo cenario com o stop da venda do lado da PERDA (102): ela ocupa R$10 e o
+    candidato de R$10 nao cabe em R$18. Prova que a correcao so zera o que nao pode perder."""
+    db.set_config("risco_aberto_max", "0.018")
+    semear_posicao(ativo="ETH/USDT", direcao="SHORT", entrada=100.0, stop=102.0, valor_reais=50.0, alavancagem=10)
+    sid = semear_sinal(preco=100.0, stop=98.0)
+    with pytest.raises(ValueError, match="teto de risco aberto"):
+        simulador.abrir(sid, 50.0, 10)
+    assert status_do(sid) == "novo"
+
+
 def test_teto_de_risco_desligado_deixa_passar(banco, sem_rede):
     """O risco tem de ser grande o bastante para o teto PEGAR se estivesse ligado -- senao o
     teste passa por nao haver risco, e nao por o teto estar desligado.
