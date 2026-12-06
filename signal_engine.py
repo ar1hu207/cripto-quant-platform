@@ -25,6 +25,7 @@ from logbot import log
 import mercado
 import alvos
 import dvol
+import nota
 import tendencia
 from scoring import preparar, pontuar, pontuar_reversao
 
@@ -605,12 +606,13 @@ def _gravar(con, ts, s, ativo, tf, status, rejeicao):
             f"{type(e).__name__}: {str(e)[:100]}")
         atr_rel = None
     con.execute("INSERT INTO sinais(ts,ativo,tf,tipo,direcao,conviccao,motivos,preco,stop_sugerido,"
-                "status,vela_ms,fluxo_comprador,rejeicao,rsi_d1,ret7_d1,atr_rel,parede_4h,dvol_pct,ret1_d1,vol_rel) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "status,vela_ms,fluxo_comprador,rejeicao,rsi_d1,ret7_d1,atr_rel,parede_4h,dvol_pct,ret1_d1,vol_rel,"
+                "nota) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (ts, ativo, tf, s["tipo"], s["direcao"], s["conviccao"], s["motivos"],
                  s["preco"], s["stop_sugerido"], status, s.get("vela_ms"),
                  s.get("fluxo_comprador"), rejeicao, s.get("rsi_d1"), s.get("ret7_d1"), atr_rel,
-                 s.get("parede_4h"), s.get("dvol_pct"), s.get("ret1_d1"), s.get("vol_rel")))
+                 s.get("parede_4h"), s.get("dvol_pct"), s.get("ret1_d1"), s.get("vol_rel"),
+                 s.get("nota")))
 
 
 def _desfecho(sinal, velas):
@@ -776,6 +778,7 @@ def _varrer():
                         _anotar_parede(s, a)             # [SR-3] idem
                         _anotar_dvol(s)                  # [DV-1] idem
                         _anotar_volume(s, a)             # [VR-1] idem
+                        nota.anotar(s)                   # [NT-1] idem
                         with db.conectar() as con:
                             if not _repetido(con, s, a, tf, REJEITADO_FLUXO, ts):
                                 _gravar(con, ts, s, a, tf, REJEITADO_FLUXO, motivo_rej)
@@ -784,6 +787,7 @@ def _varrer():
                 _anotar_parede(s, a)                     # [SR-3] anota; não filtra
                 _anotar_dvol(s)                          # [DV-1] anota; não filtra
                 _anotar_volume(s, a)                     # [VR-1] anota; não filtra
+                nota.anotar(s)                           # [NT-1] anota; não filtra
                 with db.conectar() as con:
                     if not _repetido(con, s, a, tf, "novo", ts):
                         _gravar(con, ts, s, a, tf, "novo", None)

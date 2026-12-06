@@ -458,6 +458,20 @@ def auto_executar(saidas=None):
              and fresco(s)
              and not (exige_fluxo and not _fluxo_checado(s))]   # [P2-9] fluxo n/d: o bot nao opera
     cands.sort(key=lambda s: (-(s["conviccao"] or 0), -ts_val(s)))   # melhor convicção; empate -> mais fresco
+    # [NT-1] Com `auto_nota_modo=ordenar`, a vaga vai para a maior nota do M2 (`sinais.nota`). Só
+    # ORDENA: o laço abaixo é o mesmo, com os mesmos portões, então nada que abriria deixa de
+    # abrir por causa dela -- com vaga para todos, a ordem não importa. A nota só vale entre
+    # sinais que ela conhece: se algum candidato do ciclo não tem (reversão, ou a conta falhou),
+    # o ciclo inteiro fica na convicção, porque pôr nota e convicção na mesma fila não foi
+    # medido. A versão-sintoma, que não foi feita: um corte de nota mínima. O T25 mediu ranking,
+    # e o corte fixo (q90) mudou de seletividade com o regime no lacrado.
+    res["ordem"] = "conviccao"
+    if str(cfg.get("auto_nota_modo", "off") or "off").strip().lower() == "ordenar" and cands:
+        if all(s.get("nota") is not None for s in cands):
+            cands.sort(key=lambda s: (-s["nota"], -(s["conviccao"] or 0), -ts_val(s)))
+            res["ordem"] = "nota"
+        else:
+            res["ordem"] = "conviccao (candidato sem nota)"
 
     modo_tend = str(cfg.get("tendencia_filtro", "off") or "off").strip().lower()
     res["contra_tendencia"] = []
