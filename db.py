@@ -52,7 +52,12 @@ CREATE TABLE IF NOT EXISTS sinais(
   -- hora normal; 10 = dez vezes o normal. NULL = nao medido. Anotacao: nenhuma regra le esta
   -- coluna. Existe para julgar ao vivo se vender em hora de volume explosivo depois de queda
   -- forte (sinais.ret1_d1) segue perdendo, como no historico.
-  vol_rel REAL);
+  vol_rel REAL,
+  -- [NT-1] Nota do modelo M2 do T25 (`nota.py`), 0..1: ranking de quem vai a +2R antes de -1R
+  -- em 48h, calculado do PERP. So sinal de tendencia em 15m/30m/1h com conviccao >= 60 (o
+  -- universo do treino). NULL = fora desse universo, ou a conta falhou. So a chave
+  -- `auto_nota_modo` le esta coluna, e ela nasce desligada.
+  nota REAL);
 
 CREATE TABLE IF NOT EXISTS posicoes(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ativo TEXT, direcao TEXT, entrada REAL,
@@ -251,6 +256,10 @@ CONFIG_PADRAO = {
     # T63): +0,54R/trade na descoberta, +0,25R na reserva, e a carteira melhora. Ver
     # `autotrader._dvol_alto`. Ligar é decisão do dono, e o lugar é uma conta de teste.
     "auto_dvol_corte": "0",          # 0 = desligado | 0.8 = o corte medido
+    # [NT-1] Quem fica com a vaga quando há mais candidatos que vagas no ciclo: a maior
+    # convicção (off, como sempre foi) ou a maior nota do modelo M2 do T25 (`sinais.nota`).
+    # Não barra nada: com vaga para todos, a chave não muda nenhuma entrada. Ver `nota.py`.
+    "auto_nota_modo": "off",         # off | ordenar
     # [N-10] Nasce "fixo" desde 2026-08-29, e o motivo e MEDICAO, nao prudencia. O [Q-13]
     # testou a premissa da escala em 2.945 sinais de tendencia com desfecho marcado: os que
     # bateram no STOP tinham conviccao MAIOR (67,10 contra 66,47 dos que bateram no alvo), e o
@@ -511,7 +520,8 @@ def _migrar(c):
                             ("atr_rel", "REAL"),                        # [AG-1] agitacao vs normal
                             ("parede_4h", "REAL"),                      # [SR-3] nivel do 4h a frente
                             ("dvol_pct", "REAL"),                       # [DV-1] DVOL de ontem
-                            ("vol_rel", "REAL")],                       # [VR-1] volume da hora
+                            ("vol_rel", "REAL"),                        # [VR-1] volume da hora
+                            ("nota", "REAL")],                          # [NT-1] nota do M2
                  "posicoes": [("conviccao", "REAL"), ("sinal_id", "INTEGER"),
                               ("taxa_entrada", "REAL"),
                               ("stop_abertura", "REAL"), ("risco_abertura", "REAL"),

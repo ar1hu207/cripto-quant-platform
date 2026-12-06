@@ -588,6 +588,7 @@ CONFIG_CATALOGO = {
     "auto_agitacao_frac":   ("float", 0.1, 1.0),
     # [DV-2] veto pelo DVOL (autotrader._dvol_alto). 0 = desligado; o percentil vai de 0 a 1.
     "auto_dvol_corte":      ("float", 0.0, 1.0),
+    "auto_nota_modo":       ("enum", ("off", "ordenar")),
     # [EST-1] O corte é queda: positivo faria a regra pegar toda venda, e abaixo de −50% em 7
     # dias não sobra amostra para a medida dizer nada.
     "auto_esticado_modo":   ("enum", ("off", "meio", "veto")),
@@ -856,6 +857,18 @@ CONFIG_RACIONAL = {
         "caiu à metade na reserva; barra ~22% dos sinais, em blocos de dias seguidos (2024: 31%). "
         "Sem leitura da Deribit o sinal abre. Ligar é apertar; o lugar de ligar primeiro é uma "
         "conta de teste, depois de ler `sinais.dvol_pct` contra o desfecho."),
+    "auto_nota_modo": (
+        "VIVO off = a vaga vai para a maior convicção, como sempre foi. `ordenar` = vai para a "
+        "maior nota do modelo M2 do T25 (`sinais.nota`, `nota.py`): gradient boosting em 26 "
+        "fatores do perp, alvo +2R antes de −1R em 48h. NÃO barra nada: só decide quem entra "
+        "primeiro quando há mais candidatos que vagas no ciclo; com vaga para todos, nenhuma "
+        "entrada muda. Se algum candidato do ciclo está sem nota (reversão, ou a conta falhou), "
+        "o ciclo inteiro volta à convicção. MEDIDO: fora da amostra (2024-26) o decil de cima "
+        "fez +0,344R e o de baixo −0,317R (dif +0,661 IC [+0,362; +0,964], AUC 0,568, acima do "
+        "placebo); no lacrado 2020-22, dif +0,751 IC [+0,453; +1,035]. A convicção, no mesmo "
+        "teste, tem AUC 0,498: não ordena nada. ⚠️ Ressalvas: 2026 é o ano fraco (AUC 0,53) e "
+        "em out/2026 o decil de cima perdeu; parte do efeito é \"não opere em ATR% alto\"; "
+        "use como ranking, não como chance (calibrada só até ~45%)."),
     "auto_esticado_modo": (
         "VIVO off. Vale só para SHORT de tendência quando o diário do ativo já caiu: retorno dos "
         "últimos 7 dias FECHADOS <= `auto_esticado_ret7` (−10%). `meio` abre com metade do "

@@ -80,6 +80,24 @@ def _dvol_sem_rede(monkeypatch):
     dvol._cache.clear()
 
 
+@pytest.fixture(autouse=True)
+def _nota_sem_rede(monkeypatch):
+    """[NT-1] O scan passou a calcular a nota do M2 para ANOTAR o sinal (`nota.anotar`), e a conta
+    le velas e metricas de futuros (`mercado.ex_fut`). Mesmo motivo do `_diario_sem_rede`: aqui a
+    conta FALHA por padrao (o scan grava NULL); quem precisa de nota (tests/test_nota.py) troca
+    `nota.calcular` pelo proprio duble. Os caches vivem no modulo e sao zerados nos dois sentidos."""
+    import nota
+
+    def sem_nota(*a, **k):
+        raise ConnectionError("suite: a nota nao sai para a rede")
+    for c in (nota._notas, nota._falhou, nota._kl, nota._f5, nota._met, nota._raz):
+        c.clear()
+    monkeypatch.setattr(nota, "calcular", sem_nota)
+    yield
+    for c in (nota._notas, nota._falhou, nota._kl, nota._f5, nota._met, nota._raz):
+        c.clear()
+
+
 @pytest.fixture
 def banco(tmp_path):
     """Banco vazio, com esquema e config padrao, so deste teste."""
