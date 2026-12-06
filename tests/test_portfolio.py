@@ -308,24 +308,20 @@ def test_fila_para_nos_slots_quando_o_teto_de_risco_nao_morde():
         assert autotrader.auto_executar(None)["motivo"].startswith("limite de posições")
 
 
-def test_trailing_em_lucro_INFLA_o_risco_aberto__achado_do_Q5_para_o_T_GUARDA():
-    """Achado, nao regra: `_risco_posicao` usa `abs(entrada - stop)` e NAO olha o lado.
+def test_trailing_em_lucro_nao_ocupa_o_risco_aberto__achado_do_Q5_corrigido():
+    """Era o achado do [Q-5]: `_risco_posicao` usava `abs(entrada - stop)` nos tetos e NAO
+    olhava o lado. Quando o trailing levava o stop para o lucro, a distancia crescia e uma
+    posicao que so pode fechar GANHANDO ocupava o teto agregado, barrando entradas novas
+    enquanto os vencedores corriam (05/12: a D com risco real 0 e 706 contados contra 451).
 
-    Quando o trailing leva o stop para o lucro, a distancia entrada->stop cresce e a funcao
-    a le como risco. Uma posicao que so pode fechar GANHANDO passa a ocupar o teto de risco
-    agregado -- e, no limite, a barrar entradas novas justamente enquanto os vencedores
-    correm. So um backtest de PORTFOLIO faz isso aparecer: no backtest por-ativo nao existe
-    soma de risco nem teto que ela possa estourar.
-
-    Este teste fixa o comportamento de HOJE, com numero. `simulador._risco_posicao` e
-    territorio do `T-GUARDA` e nao se conserta daqui ([Q-5] so le). Quando o card sair, este
-    teste quebra -- e e para quebrar mesmo: e o gatilho que obriga a atualizar a leitura em
-    vez de deixar a mudanca passar em silencio.
+    Corrigido em 06/12 (dono assinou): os tetos passam `direcao`, e stop no lucro conta 0.
+    Sem `direcao` a funcao segue sendo a DISTANCIA, o risco da abertura (tamanho e R).
     """
     ini = simulador._risco_posicao(100.0, 10, entrada=100.0, stop=97.0)     # stop 3% ABAIXO
     lucro = simulador._risco_posicao(100.0, 10, entrada=100.0, stop=110.0)  # stop 10% ACIMA
     assert ini == pytest.approx(30.0)
-    assert lucro == pytest.approx(100.0)      # capado na margem, e conta como risco INTEIRO
+    assert lucro == pytest.approx(100.0)      # sem direcao: distancia, capada na margem
+    assert simulador._risco_posicao(100.0, 10, 100.0, 110.0, "LONG") == 0.0   # com direcao: perda 0
 
     with bp.Ambiente("2026-03-01 12:00:00", banca=1000.0):
         pid = _semear_posicao("BTC/USDT", entrada=100.0, valor=100.0, lev=10, stop=97.0)
@@ -333,8 +329,8 @@ def test_trailing_em_lucro_INFLA_o_risco_aberto__achado_do_Q5_para_o_T_GUARDA():
         with db.conectar() as c:              # o trailing subiu o stop para o lucro
             c.execute("UPDATE posicoes SET stop=110.0 WHERE id=?", (pid,))
         g = simulador.guarda_risco()
-        assert g["risco_aberto_rs"] == pytest.approx(100.0)
-        assert g["teto_aberto"] is True       # 100 >= 10% de 1000: o teto FECHOU a fila
+        assert g["risco_aberto_rs"] == pytest.approx(0.0)   # so pode fechar ganhando
+        assert g["teto_aberto"] is False      # antes: 100 >= 10% de 1000 fechava a fila
 
 
 def test_uma_entrada_por_ativo_por_ciclo():
