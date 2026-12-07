@@ -22,6 +22,7 @@ import signal_engine
 from pesquisa import backtest_portfolio as bp
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
+_CALCULAR = nota.calcular        # a de verdade: o conftest troca por um duble a cada teste
 M5, H, DIA = nota.M5, nota.H, nota.DIA
 
 
@@ -194,19 +195,40 @@ def test_so_o_universo_do_treino_ganha_nota(monkeypatch, fora):
 
 def test_a_nota_e_calculada_uma_vez_por_vela(monkeypatch):
     chamadas = []
-    monkeypatch.setattr(nota, "calcular", lambda *a: chamadas.append(a) or 0.4321)
+
+    def falso(ativo, tf, direcao, vela_ms):          # a assinatura da `calcular` de verdade
+        chamadas.append((ativo, tf, direcao, vela_ms))
+        return 0.4321
+    monkeypatch.setattr(nota, "calcular", falso)
     for _ in range(3):
         s = _s()
         nota.anotar(s)
         assert s["nota"] == 0.4321
-    assert chamadas == [("SOL/USDT", "1h", T0, "LONG")]
+    assert chamadas == [("SOL/USDT", "1h", "LONG", T0)]
+
+
+def test_anotar_chama_a_calcular_de_verdade_com_os_argumentos_no_lugar(monkeypatch):
+    """07/12: o deploy da PR #66 passou o instante da vela no lugar do lado (`int('LONG')`), e
+    toda nota saiu NULL. O duble antigo aceitava qualquer ordem. Aqui roda a `calcular` real, com
+    a rede trocada por uma vela que nao fecha em D: ela tem de devolver None sem levantar."""
+    monkeypatch.setattr(nota, "calcular", _CALCULAR)
+    pedidos = []
+
+    def velas(ativo, tf, limite):
+        pedidos.append((ativo, tf))
+        return []
+    monkeypatch.setattr(nota, "_klines", velas)
+    s = _s()
+    nota.anotar(s)
+    assert pedidos == [("SOL/USDT", "1h")] and "nota" not in s
+    assert not nota._falhou, "a conta levantou: argumento fora do lugar"
 
 
 def test_falha_nao_derruba_o_sinal_e_espera_antes_de_tentar_de_novo(monkeypatch):
     chamadas = []
 
-    def cai(*a):
-        chamadas.append(a)
+    def cai(*a, **kw):
+        chamadas.append(kw)
         raise TimeoutError("fapi")
     monkeypatch.setattr(nota, "calcular", cai)
     for _ in range(3):

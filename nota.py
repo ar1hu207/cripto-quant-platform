@@ -397,7 +397,8 @@ def anotar(s):
         if time.time() * 1000 < _falhou.get(chave, 0):
             return
     try:
-        n = calcular(*chave)
+        # por nome: a chave do cache e (ativo, tf, vela, lado), e a funcao e (ativo, tf, lado, vela)
+        n = calcular(ativo=chave[0], tf=chave[1], direcao=chave[3], vela_ms=chave[2])
     except Exception as e:
         with _lock:
             _falhou[chave] = time.time() * 1000 + 5 * 60_000
