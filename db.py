@@ -57,7 +57,16 @@ CREATE TABLE IF NOT EXISTS sinais(
   -- em 48h, calculado do PERP. So sinal de tendencia em 15m/30m/1h com conviccao >= 60 (o
   -- universo do treino). NULL = fora desse universo, ou a conta falhou. So a chave
   -- `auto_nota_modo` le esta coluna, e ela nasce desligada.
-  nota REAL);
+  nota REAL,
+  -- [VIR-B] Em que ponto da virada o DIARIO do ativo esta no instante do sinal (`virada.fases`):
+  -- queda | repique | fundo_mais_alto | rompeu com o diario em regime de baixa, e alta | recuo |
+  -- topo_mais_baixo | perdeu em regime de alta. `marcas_d1` so existe com tentativa de fundo viva
+  -- (repique, fundo_mais_alto, rompeu): as marcas de exaustao da minima dela, uma letra cada
+  -- (V climax de volume, S varredura, D divergencia de RSI, T contagem de 9); '' = tentativa sem
+  -- marca nenhuma, que e leitura e nao ausencia; duas letras ou mais = "forte". NULL = sem
+  -- tentativa viva, nao medido, ou sinal anterior a coluna. Anotacao: nenhuma regra le estas
+  -- colunas. Existem para julgar ao vivo se a venda com tentativa forte viva segue perdendo.
+  fase_d1 TEXT, marcas_d1 TEXT);
 
 CREATE TABLE IF NOT EXISTS posicoes(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ativo TEXT, direcao TEXT, entrada REAL,
@@ -521,7 +530,8 @@ def _migrar(c):
                             ("parede_4h", "REAL"),                      # [SR-3] nivel do 4h a frente
                             ("dvol_pct", "REAL"),                       # [DV-1] DVOL de ontem
                             ("vol_rel", "REAL"),                        # [VR-1] volume da hora
-                            ("nota", "REAL")],                          # [NT-1] nota do M2
+                            ("nota", "REAL"),                          # [NT-1] nota do M2
+                            ("fase_d1", "TEXT"), ("marcas_d1", "TEXT")],  # [VIR-B] virada do diario
                  "posicoes": [("conviccao", "REAL"), ("sinal_id", "INTEGER"),
                               ("taxa_entrada", "REAL"),
                               ("stop_abertura", "REAL"), ("risco_abertura", "REAL"),

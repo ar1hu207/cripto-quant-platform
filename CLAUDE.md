@@ -47,6 +47,7 @@ de propósito — não conserte esses imports (`legado/README.md`).
 | `signal_engine.py` | varredura, portões de confirmação, dedupe/expiração, gestor de saída |
 | `scoring.py` | pontuação de convicção — **compartilhada com a pesquisa: é a paridade**, não duplique |
 | `indicadores.py` | EMA, ATR, ADX, RSI, Donchian, Bollinger — também compartilhado |
+| `virada.py` | **[VIR]** radar de virada do diário: fase do fundo/topo e exaustão na mínima. **Leitura, não regra**: anota o sinal (`fase_d1`, `marcas_d1`) e serve o `GET /radar`; compartilhado com a pesquisa, como o `scoring.py` |
 | `mercado.py` | book, fluxo taker, funding, sentimento (1 request por lista, cache de 5s por ativo) |
 | `autotrader.py` | modo automático (config `auto_trade`, desligado por padrão) |
 | `simulador.executar` | **[EX-1] ponto único de entrada**: despacha por `exec_modo`. `abrir()` (mercado) segue intacto ao lado |

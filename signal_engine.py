@@ -27,6 +27,7 @@ import alvos
 import dvol
 import nota
 import tendencia
+import virada
 from scoring import preparar, pontuar, pontuar_reversao
 
 ex = mercado.ex_spot                # [memoria] o cliente do processo, nao uma copia (~110 MB cada)
@@ -441,6 +442,34 @@ def _anotar_diario(s, ativo):
     s["rsi_d1"], s["ret7_d1"], s["ret1_d1"] = ctx["rsi"], ctx["ret7"], ctx.get("ret1")
 
 
+def _anotar_virada(s, ativo):
+    """[VIR-B] Anota no sinal em que ponto da virada o DIÁRIO do ativo está (`fase_d1`) e, quando
+    há tentativa de fundo viva, as marcas de exaustão da mínima dela (`marcas_d1`: as letras de
+    `virada.MARCAS` presentes, "" quando nenhuma). Não decide nada.
+
+    Roda logo DEPOIS do [CD-1] e lê o diário que ele acabou de buscar (`buscar=False`): esta
+    anotação nunca gasta requisição nem espera timeout. Se o diário não veio para ele, não vem
+    para ela, e as duas colunas saem NULL. Falha na conta também não custa o sinal.
+
+    Existe porque a medição de 04/12 (VIRADA-FILTRO, fora do repo) achou que a VENDA do bot com
+    tentativa de fundo forte viva (duas marcas ou mais) rendeu −0,104R em 2023-26 e −0,202R em
+    2020-22, o único grupo de venda negativo nas duas janelas, com intervalo cruzando o zero: não
+    passou como regra. O juiz que sobra é o registro ao vivo, e ele só julga o que foi gravado.
+
+    A versão-sintoma, que não foi feita: barrar a venda (ou liberar a compra antes do d1) direto
+    daqui. Liberar a compra não repete entre as janelas (+0,377R e −0,015R); barrar a venda é a
+    chave que pode nascer DEPOIS, desligada, e ela leria estas colunas."""
+    try:
+        lt = virada.do_dia(ativo, buscar=False)
+        if lt is None:
+            return
+        s["fase_d1"] = lt["fase"]
+        if lt["marcas"] is not None:
+            s["marcas_d1"] = "".join(lt["marcas"])
+    except Exception as e:
+        log(f"[VIR-B] virada de {ativo} não calculada, sinal sem anotação: {type(e).__name__}: {str(e)[:100]}")
+
+
 def _anotar_parede(s, ativo):
     """[SR-3] Anota no sinal a distância, em R, ao nível intacto do 4h mais próximo à frente
     (`alvos.parede_r`). Não decide nada.
@@ -607,12 +636,13 @@ def _gravar(con, ts, s, ativo, tf, status, rejeicao):
         atr_rel = None
     con.execute("INSERT INTO sinais(ts,ativo,tf,tipo,direcao,conviccao,motivos,preco,stop_sugerido,"
                 "status,vela_ms,fluxo_comprador,rejeicao,rsi_d1,ret7_d1,atr_rel,parede_4h,dvol_pct,ret1_d1,vol_rel,"
-                "nota) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "nota,fase_d1,marcas_d1) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (ts, ativo, tf, s["tipo"], s["direcao"], s["conviccao"], s["motivos"],
                  s["preco"], s["stop_sugerido"], status, s.get("vela_ms"),
                  s.get("fluxo_comprador"), rejeicao, s.get("rsi_d1"), s.get("ret7_d1"), atr_rel,
                  s.get("parede_4h"), s.get("dvol_pct"), s.get("ret1_d1"), s.get("vol_rel"),
-                 s.get("nota")))
+                 s.get("nota"), s.get("fase_d1"), s.get("marcas_d1")))
 
 
 def _desfecho(sinal, velas):
@@ -775,6 +805,7 @@ def _varrer():
                         # [Q-4] a rejeição por fluxo é o único dado que valida o portão, e ela
                         # só existe agora: não há book/taker histórico pra reconstruir depois.
                         _anotar_diario(s, a)             # [CD-1] os DOIS grupos, como o fluxo
+                        _anotar_virada(s, a)             # [VIR-B] idem, sobre o mesmo diário
                         _anotar_parede(s, a)             # [SR-3] idem
                         _anotar_dvol(s)                  # [DV-1] idem
                         _anotar_volume(s, a)             # [VR-1] idem
@@ -784,6 +815,7 @@ def _varrer():
                                 _gravar(con, ts, s, a, tf, REJEITADO_FLUXO, motivo_rej)
                     continue
                 _anotar_diario(s, a)                     # [CD-1] anota; não filtra
+                _anotar_virada(s, a)                     # [VIR-B] anota; não filtra
                 _anotar_parede(s, a)                     # [SR-3] anota; não filtra
                 _anotar_dvol(s)                          # [DV-1] anota; não filtra
                 _anotar_volume(s, a)                     # [VR-1] anota; não filtra

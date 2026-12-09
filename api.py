@@ -39,6 +39,8 @@ import autotrader
 import execucao
 import logbot
 import push
+import tendencia
+import virada
 from logbot import log
 from versao import VERSAO
 
@@ -1755,6 +1757,60 @@ def analise(ativo: str = "BTC/USDT", tf: str = "15m",
 def funding():
     """Ranking de funding (anualizado) de todas as moedas — gatilho do carry."""
     return mercado.funding_ranking()
+
+
+# [VIR-B] Radar de virada. Fora do `/estado` de propósito: a leitura só muda na virada do dia
+# UTC, e o `/estado` é o payload do poll de 3 s. A resposta é reusada enquanto o dia e a lista de
+# moedas forem os mesmos; com moeda sem diário, uma nova tentativa só depois de RADAR_FALHA_TTL_S.
+RADAR_FALHA_TTL_S = 60
+RADAR_DESISTE = 3       # falhas seguidas, sem nenhum acerto, que valem "a corretora está fora"
+_radar = {"chave": None, "v": None, "t": None}
+_radar_lock = threading.Lock()
+
+
+@app.get("/radar")
+def radar():
+    """[VIR-B] Em que ponto da virada o DIÁRIO de cada moeda da lista está (`virada.leitura_de`),
+    mais a amplitude do mercado. É LEITURA: nenhuma ordem, tamanho ou filtro lê esta rota.
+
+    Por moeda: `fase` (queda → repique → fundo_mais_alto → rompeu, ou o espelho do topo), o `d1`
+    do filtro, o `stop` da tentativa viva e, quando há tentativa de FUNDO viva, as marcas de
+    exaustão da mínima dela (`marcas`, `forca`), há quantos dias foi confirmada e quanto o preço
+    andou desde então. Só vela fechada: o que sai aqui é o que o último dia UTC fechado mostrava.
+
+    O diário é o que o `tendencia` guarda para o filtro [TD-1]: no pior caso (primeiro pedido do
+    dia) é uma requisição por moeda; depois disso, nenhuma. Moeda cuja leitura falha vai em
+    `falhas` e não derruba as outras. Com as três primeiras falhando a rota desiste da rodada: é a
+    corretora fora do ar, e esperar o timeout de cada moeda seguraria o pedido por minutos."""
+    ativos = [a.strip() for a in db.get_config()["ativos"].split(",") if a.strip()]
+    agora_ms = time.time() * 1000
+    dia = int(agora_ms // virada.DIA_MS)
+    chave = (dia, tuple(ativos))
+    with _radar_lock:
+        v, t = _radar["v"], _radar["t"]
+        if _radar["chave"] == chave and v is not None and (
+                not v["falhas"] or time.monotonic() - t < RADAR_FALHA_TTL_S):
+            return v
+        linhas, falhas, crus, erro = [], [], {}, None
+        for i, a in enumerate(ativos):
+            try:
+                lt = virada.do_dia(a, agora_ms)
+                crus[a] = tendencia.diario(a, agora_ms)
+            except Exception as e:
+                falhas.append(a)
+                erro = erro or f"{a}: {type(e).__name__}: {str(e)[:100]}"
+                if not linhas and len(falhas) >= RADAR_DESISTE:
+                    falhas.extend(ativos[i + 1:])
+                    break
+                continue
+            linhas.append(dict(lt, ativo=a))
+        if falhas:
+            log(f"[VIR-B] radar: {len(falhas)} de {len(ativos)} moedas sem leitura ({erro})")
+        v = {"dia_fechado": str(pd.Timestamp((dia - 1) * virada.DIA_MS, unit="ms").date()),
+             "amplitude": virada.amplitude_de(crus, agora_ms),
+             "ativos": linhas, "falhas": falhas}
+        _radar.update(chave=chave, v=v, t=time.monotonic())
+        return v
 
 
 # ---------- ações ----------
