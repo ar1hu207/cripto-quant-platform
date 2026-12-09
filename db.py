@@ -66,7 +66,15 @@ CREATE TABLE IF NOT EXISTS sinais(
   -- marca nenhuma, que e leitura e nao ausencia; duas letras ou mais = "forte". NULL = sem
   -- tentativa viva, nao medido, ou sinal anterior a coluna. Anotacao: nenhuma regra le estas
   -- colunas. Existem para julgar ao vivo se a venda com tentativa forte viva segue perdendo.
-  fase_d1 TEXT, marcas_d1 TEXT);
+  fase_d1 TEXT, marcas_d1 TEXT,
+  -- [MKT-1] A leitura de mercado no instante do sinal (`termometro.py`), a mesma da aba Mercado:
+  -- `fg` Fear & Greed (0-100); `primaria` a tendencia primaria do BTC (alta | baixa | mista, media
+  -- de 200 dias e inclinacao de 20); `funding30` funding medio POR DIA dos ultimos 30 dias do
+  -- ativo, em %; `z_sardinha` z de 30 dias do long/short das CONTAS na hora antes do fechamento da
+  -- vela (o F1 do T9); `z_baleia` o mesmo para as posicoes dos maiores menos a sardinha. NULL = nao
+  -- medido. Anotacao: nenhuma regra le estas colunas. Existem para julgar ao vivo se alguma delas
+  -- separa o sinal que paga, porque o historico de quase todas ja foi gasto.
+  fg INTEGER, primaria TEXT, funding30 REAL, z_sardinha REAL, z_baleia REAL);
 
 CREATE TABLE IF NOT EXISTS posicoes(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ativo TEXT, direcao TEXT, entrada REAL,
@@ -531,7 +539,10 @@ def _migrar(c):
                             ("dvol_pct", "REAL"),                       # [DV-1] DVOL de ontem
                             ("vol_rel", "REAL"),                        # [VR-1] volume da hora
                             ("nota", "REAL"),                          # [NT-1] nota do M2
-                            ("fase_d1", "TEXT"), ("marcas_d1", "TEXT")],  # [VIR-B] virada do diario
+                            ("fase_d1", "TEXT"), ("marcas_d1", "TEXT"),   # [VIR-B] virada do diario
+                            ("fg", "INTEGER"), ("primaria", "TEXT"),      # [MKT-1] leitura de
+                            ("funding30", "REAL"), ("z_sardinha", "REAL"),  # mercado
+                            ("z_baleia", "REAL")],
                  "posicoes": [("conviccao", "REAL"), ("sinal_id", "INTEGER"),
                               ("taxa_entrada", "REAL"),
                               ("stop_abertura", "REAL"), ("risco_abertura", "REAL"),
