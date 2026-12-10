@@ -39,9 +39,10 @@ LIMITE = 500        # EMA50 com 500 velas: o peso do valor inicial some (49/51)^
 RSI_N = 14          # [CD-1] o RSI do diário anotado no sinal
 RET_DIAS = 7        # [CD-1] retorno acumulado dos últimos N dias fechados
 
-# ativo -> (dia UTC em que foi calculado, {"d1": lado, "d2": lado}, contexto). O diário só
-# muda na virada do dia UTC, então uma requisição por ativo por dia basta -- e ela serve aos
-# dois leitores: o filtro de lado [TD-1] e a anotação do sinal [CD-1].
+# ativo -> (dia UTC em que foi calculado, {"d1": lado, "d2": lado}, contexto, velas cruas). O
+# diário só muda na virada do dia UTC, então uma requisição por ativo por dia basta -- e ela serve
+# aos três leitores: o filtro de lado [TD-1], a anotação do sinal [CD-1] e o radar de virada
+# [VIR-B], que lê as MESMAS velas (`diario`) em vez de buscar as dele.
 _cache = {}
 
 
@@ -99,7 +100,7 @@ def _do_dia(ativo, agora_ms=None):
         # deste módulo: o auto-trader pula o candidato no ciclo e tenta de novo no próximo.
         if not raw:
             raise RuntimeError(f"a corretora devolveu o diário de {ativo} vazio")
-        ent = (dia, lados(raw, agora_ms), contexto_de(raw, agora_ms))
+        ent = (dia, lados(raw, agora_ms), contexto_de(raw, agora_ms), raw)
         _cache[ativo] = ent
     return ent
 
@@ -112,6 +113,20 @@ def contexto(ativo, agora_ms=None):
     """[CD-1] `{"rsi", "ret7", "ret1"}` do diário do ativo. Levanta em falha de rede, como `lado`:
     quem decide o que fazer com a ausência é quem chama (o scan grava NULL e segue)."""
     return _do_dia(ativo, agora_ms)[2]
+
+
+def diario(ativo, agora_ms=None, buscar=True):
+    """[VIR-B] As velas diárias cruas de `ativo` no dia UTC corrente: as mesmas que o filtro e o
+    [CD-1] leram, sem segunda requisição. Levanta em falha de rede, como `lado`.
+
+    `buscar=False` NÃO vai à rede: devolve o que já está guardado hoje, ou None. É o que a
+    anotação do sinal usa, logo depois do [CD-1]: se o diário não veio para ele, não vem para
+    ela, e um sinal não espera dois timeouts da corretora por causa de duas anotações."""
+    if buscar:
+        return _do_dia(ativo, agora_ms)[3]
+    agora_ms = time.time() * 1000 if agora_ms is None else agora_ms
+    ent = _cache.get(ativo)
+    return ent[3] if ent and ent[0] == int(agora_ms // DIA_MS) else None
 
 
 def permite(ativo, direcao, modo, agora_ms=None):

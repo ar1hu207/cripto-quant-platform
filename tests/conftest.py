@@ -81,6 +81,24 @@ def _dvol_sem_rede(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _termometro_sem_rede(monkeypatch):
+    """[MKT-1] O scan passou a ANOTAR o sinal com a leitura de mercado (`termometro.py`: Fear &
+    Greed, primaria do BTC, funding de 30 dias, sardinha). Mesmo motivo do `_diario_sem_rede`:
+    aqui as quatro portas de rede do modulo FALHAM por padrao (o scan grava NULL); quem precisa de
+    leitura (tests/test_termometro.py) troca a porta pelo proprio duble. Os caches vivem no modulo
+    e sao zerados nos dois sentidos."""
+    import termometro
+
+    def sem_rede_(*a, **k):
+        raise ConnectionError("suite: o termometro nao sai para a rede")
+    termometro.limpar()
+    for nome in ("_velas", "_hist_funding", "_fonte_fg", "_baixar"):
+        monkeypatch.setattr(termometro, nome, sem_rede_)
+    yield
+    termometro.limpar()
+
+
+@pytest.fixture(autouse=True)
 def _nota_sem_rede(monkeypatch):
     """[NT-1] O scan passou a calcular a nota do M2 para ANOTAR o sinal (`nota.anotar`), e a conta
     le velas e metricas de futuros (`mercado.ex_fut`). Mesmo motivo do `_diario_sem_rede`: aqui a

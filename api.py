@@ -39,6 +39,10 @@ import autotrader
 import execucao
 import logbot
 import push
+import tendencia
+import termometro
+import virada
+import dvol
 from logbot import log
 from versao import VERSAO
 
@@ -1755,6 +1759,189 @@ def analise(ativo: str = "BTC/USDT", tf: str = "15m",
 def funding():
     """Ranking de funding (anualizado) de todas as moedas — gatilho do carry."""
     return mercado.funding_ranking()
+
+
+# [VIR-B] Radar de virada. Fora do `/estado` de propósito: a leitura só muda na virada do dia
+# UTC, e o `/estado` é o payload do poll de 3 s. A resposta é reusada enquanto o dia e a lista de
+# moedas forem os mesmos; com moeda sem diário, uma nova tentativa só depois de RADAR_FALHA_TTL_S.
+RADAR_FALHA_TTL_S = 60
+RADAR_DESISTE = 3       # falhas seguidas, sem nenhum acerto, que valem "a corretora está fora"
+_radar = {"chave": None, "v": None, "t": None}
+_radar_lock = threading.Lock()
+
+
+@app.get("/radar")
+def radar():
+    """[VIR-B] Em que ponto da virada o DIÁRIO de cada moeda da lista está (`virada.leitura_de`),
+    mais a amplitude do mercado. É LEITURA: nenhuma ordem, tamanho ou filtro lê esta rota.
+
+    Por moeda: `fase` (queda → repique → fundo_mais_alto → rompeu, ou o espelho do topo), o `d1`
+    do filtro, o `stop` da tentativa viva e, quando há tentativa de FUNDO viva, as marcas de
+    exaustão da mínima dela (`marcas`, `forca`), há quantos dias foi confirmada e quanto o preço
+    andou desde então. Só vela fechada: o que sai aqui é o que o último dia UTC fechado mostrava.
+
+    O diário é o que o `tendencia` guarda para o filtro [TD-1]: no pior caso (primeiro pedido do
+    dia) é uma requisição por moeda; depois disso, nenhuma. Moeda cuja leitura falha vai em
+    `falhas` e não derruba as outras. Com as três primeiras falhando a rota desiste da rodada: é a
+    corretora fora do ar, e esperar o timeout de cada moeda seguraria o pedido por minutos."""
+    ativos = [a.strip() for a in db.get_config()["ativos"].split(",") if a.strip()]
+    agora_ms = time.time() * 1000
+    dia = int(agora_ms // virada.DIA_MS)
+    chave = (dia, tuple(ativos))
+    with _radar_lock:
+        v, t = _radar["v"], _radar["t"]
+        if _radar["chave"] == chave and v is not None and (
+                not v["falhas"] or time.monotonic() - t < RADAR_FALHA_TTL_S):
+            return v
+        linhas, falhas, crus, erro = [], [], {}, None
+        for i, a in enumerate(ativos):
+            try:
+                lt = virada.do_dia(a, agora_ms)
+                crus[a] = tendencia.diario(a, agora_ms)
+            except Exception as e:
+                falhas.append(a)
+                erro = erro or f"{a}: {type(e).__name__}: {str(e)[:100]}"
+                if not linhas and len(falhas) >= RADAR_DESISTE:
+                    falhas.extend(ativos[i + 1:])
+                    break
+                continue
+            linhas.append(dict(lt, ativo=a))
+        if falhas:
+            log(f"[VIR-B] radar: {len(falhas)} de {len(ativos)} moedas sem leitura ({erro})")
+        v = {"dia_fechado": str(pd.Timestamp((dia - 1) * virada.DIA_MS, unit="ms").date()),
+             "amplitude": virada.amplitude_de(crus, agora_ms),
+             "ativos": linhas, "falhas": falhas}
+        _radar.update(chave=chave, v=v, t=time.monotonic())
+        return v
+
+
+# [MKT-1] Leitura de mercado. Fora do `/estado` pelo mesmo motivo do radar: é o payload do poll de
+# 3 s, e esta tela muda em minutos. A resposta é reusada por MERCADO_TTL_S; o que é diário vive no
+# cache do `tendencia`/`termometro` e não vai à rede de novo no mesmo dia UTC.
+MERCADO_TTL_S = 300
+MERCADO_PARALELO = 8    # moedas lidas ao mesmo tempo na primeira montagem do dia
+_mercado = {"chave": None, "v": None, "t": None}
+_mercado_lock = threading.Lock()
+
+
+def _mercado_ativo(a, tfs, adx_min, agora_ms):
+    """A linha de uma moeda da aba Mercado. Cada leitura cai sozinha: o campo sai None e o nome
+    dela vai em `sem`, sem derrubar a linha."""
+    lin, sem = {"ativo": a}, []
+    try:
+        raw = tendencia.diario(a, agora_ms)
+        lin["virada_d1"] = termometro.virada_d1(virada.diario(raw, agora_ms)["close"])
+        lin["contexto"] = tendencia.contexto(a, agora_ms)
+        lt = virada.do_dia(a, agora_ms)
+        lin["fase"] = {k: lt.get(k) for k in ("fase", "forca", "marcas", "stop", "dist_stop_pct",
+                                              "dias_extremo", "var_entrada_pct")}
+    except Exception:
+        raw = None
+        sem.append("diario")
+    try:
+        lin["funding30"] = termometro.funding30(a, agora_ms)
+    except Exception:
+        lin["funding30"] = None
+        sem.append("funding30")
+    lin.update(termometro.z_posicao(a, agora_ms=agora_ms))
+    lin["curta"] = {}
+    for tf in tfs:
+        try:
+            lin["curta"][tf] = termometro.curta(a, tf, adx_min)
+        except Exception:
+            lin["curta"][tf] = None
+            sem.append(tf)
+    lin["sem"] = sem
+    return lin, raw
+
+
+@app.get("/mercado")
+def mercado_leitura():
+    """[MKT-1] A aba Mercado: medo, posicionamento e tendência por grau, com uma frase no topo. É
+    LEITURA: nenhuma ordem lê esta rota. As mesmas leituras são gravadas em cada sinal
+    (`sinais.fg`, `primaria`, `funding30`, `z_sardinha`, `z_baleia`) para serem julgadas ao vivo.
+
+    `mercado`: Fear & Greed, primária do BTC, DVOL, funding (o de agora e o de 30 dias, médios),
+    amplitude (impulso de Zweig nas moedas da lista) e a contagem do diário e do 30m/1h.
+    `ativos`: por moeda, o lado do diário e quanto falta para ele virar, a fase da virada, RSI e
+    retorno de 7 dias do diário, funding de 30 dias, z da sardinha e da baleia, o gráfico do sinal
+    em cada timeframe da config, a variação de 24 h e o funding de agora (`squeeze` quando o
+    vendido paga mais de 25% ao ano com o preço subindo no dia)."""
+    cfg = db.get_config()
+    ativos = [a.strip() for a in cfg["ativos"].split(",") if a.strip()]
+    tfs = [t.strip() for t in str(cfg.get("timeframes", "30m,1h")).split(",") if t.strip()]
+    try:
+        adx_min = float(cfg.get("adx_min", 25))
+    except (TypeError, ValueError):
+        adx_min = 25.0
+    chave = (tuple(ativos), tuple(tfs), adx_min)
+    with _mercado_lock:
+        v, t = _mercado["v"], _mercado["t"]
+        if _mercado["chave"] == chave and v is not None and time.monotonic() - t < MERCADO_TTL_S:
+            return v
+        agora_ms = time.time() * 1000
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(MERCADO_PARALELO) as pool:
+            res = list(pool.map(lambda a: _mercado_ativo(a, tfs, adx_min, agora_ms), ativos))
+        linhas = [r[0] for r in res]
+        crus = {r[0]["ativo"]: r[1] for r in res if r[1] is not None}
+        try:
+            fr = {x["ativo"]: x for x in mercado.funding_ranking()}
+        except Exception:
+            fr = {}
+        try:
+            tk = mercado._tickers(ativos)
+        except Exception:
+            tk = {}
+        for lin in linhas:
+            f = fr.get(lin["ativo"]) or {}
+            var = (tk.get(lin["ativo"]) or {}).get("percentage")
+            lin["var24"] = None if var is None else round(float(var), 2)
+            lin["funding_8h"] = f.get("funding_pct")
+            lin["funding_anual"] = f.get("anual")
+            lin["squeeze"] = bool(f.get("anual") is not None and f["anual"] <= -25
+                                  and var is not None and var > 0)
+        d1 = {"compra": 0, "venda": 0, "nenhum": 0}
+        for lin in linhas:
+            lado = (lin.get("virada_d1") or {}).get("lado")
+            if lado is not None:
+                d1[{1: "compra", -1: "venda", 0: "nenhum"}[lado]] += 1
+        cur = [c for lin in linhas for c in lin["curta"].values() if c]
+        curta_n = {"total": len(cur), "prontos": sum(1 for c in cur if c["pronto"]),
+                   "venda": sum(1 for c in cur if c["lado"] == -1),
+                   "venda_prontos": sum(1 for c in cur if c["lado"] == -1 and c["pronto"]),
+                   "compra_prontos": sum(1 for c in cur if c["lado"] == 1 and c["pronto"]),
+                   "adx_min": adx_min} if cur else None
+        try:
+            fg = termometro.fear_greed()
+        except Exception:
+            fg = None
+        try:
+            prim = termometro.primaria_btc(agora_ms)
+        except Exception:
+            prim = None
+        try:
+            dv = dvol.contexto(agora_ms)
+        except Exception:
+            dv = None
+        f30 = [lin["funding30"] for lin in linhas if lin.get("funding30") is not None]
+        f8 = [lin["funding_8h"] for lin in linhas if lin.get("funding_8h") is not None]
+        try:
+            amp = virada.amplitude_de(crus, agora_ms) if crus else None
+        except Exception:
+            amp = None
+        btc = next((lin for lin in linhas if lin["ativo"] == "BTC/USDT"), None)
+        f30_med = round(sum(f30) / len(f30), 5) if f30 else None
+        v = {"gerado_ms": int(agora_ms),
+             "resumo": termometro.resumo(fg, prim, d1, (btc or {}).get("fase"),
+                                         (btc or {}).get("z_sardinha"), f30_med, curta_n,
+                                         dvol=dv, amp=amp, tfs=tfs),
+             "mercado": {"fear_greed": fg, "primaria_btc": prim, "dvol": dv, "amplitude": amp,
+                         "funding_8h_med": round(sum(f8) / len(f8), 5) if f8 else None,
+                         "funding30_med": f30_med, "d1": d1, "curta": curta_n, "timeframes": tfs},
+             "ativos": linhas}
+        _mercado.update(chave=chave, v=v, t=time.monotonic())
+        return v
 
 
 # ---------- ações ----------

@@ -47,7 +47,9 @@ de propósito — não conserte esses imports (`legado/README.md`).
 | `signal_engine.py` | varredura, portões de confirmação, dedupe/expiração, gestor de saída |
 | `scoring.py` | pontuação de convicção — **compartilhada com a pesquisa: é a paridade**, não duplique |
 | `indicadores.py` | EMA, ATR, ADX, RSI, Donchian, Bollinger — também compartilhado |
+| `virada.py` | **[VIR]** radar de virada do diário: fase do fundo/topo e exaustão na mínima. **Leitura, não regra**: anota o sinal (`fase_d1`, `marcas_d1`) e serve o `GET /radar`; compartilhado com a pesquisa, como o `scoring.py` |
 | `mercado.py` | book, fluxo taker, funding, sentimento (1 request por lista, cache de 5s por ativo) |
+| `termometro.py` | **[MKT-1]** leitura de mercado da aba Mercado (`GET /mercado`): primária do BTC, quanto falta para o diário virar, sardinha × baleia (z do T9), funding de 30 dias, Fear & Greed, o 30m/1h pela conta do motor. **Leitura, não regra**: anota o sinal (`fg`, `primaria`, `funding30`, `z_sardinha`, `z_baleia`) |
 | `autotrader.py` | modo automático (config `auto_trade`, desligado por padrão) |
 | `simulador.executar` | **[EX-1] ponto único de entrada**: despacha por `exec_modo`. `abrir()` (mercado) segue intacto ao lado |
 | `corretora.py` | **[LIVE-1]** adapter da Binance USDⓈ-M (demo e real): ids nossos, teto por ordem, `dry_run`, recusa chave que saca |

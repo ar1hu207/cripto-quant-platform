@@ -57,7 +57,24 @@ CREATE TABLE IF NOT EXISTS sinais(
   -- em 48h, calculado do PERP. So sinal de tendencia em 15m/30m/1h com conviccao >= 60 (o
   -- universo do treino). NULL = fora desse universo, ou a conta falhou. So a chave
   -- `auto_nota_modo` le esta coluna, e ela nasce desligada.
-  nota REAL);
+  nota REAL,
+  -- [VIR-B] Em que ponto da virada o DIARIO do ativo esta no instante do sinal (`virada.fases`):
+  -- queda | repique | fundo_mais_alto | rompeu com o diario em regime de baixa, e alta | recuo |
+  -- topo_mais_baixo | perdeu em regime de alta. `marcas_d1` so existe com tentativa de fundo viva
+  -- (repique, fundo_mais_alto, rompeu): as marcas de exaustao da minima dela, uma letra cada
+  -- (V climax de volume, S varredura, D divergencia de RSI, T contagem de 9); '' = tentativa sem
+  -- marca nenhuma, que e leitura e nao ausencia; duas letras ou mais = "forte". NULL = sem
+  -- tentativa viva, nao medido, ou sinal anterior a coluna. Anotacao: nenhuma regra le estas
+  -- colunas. Existem para julgar ao vivo se a venda com tentativa forte viva segue perdendo.
+  fase_d1 TEXT, marcas_d1 TEXT,
+  -- [MKT-1] A leitura de mercado no instante do sinal (`termometro.py`), a mesma da aba Mercado:
+  -- `fg` Fear & Greed (0-100); `primaria` a tendencia primaria do BTC (alta | baixa | mista, media
+  -- de 200 dias e inclinacao de 20); `funding30` funding medio POR DIA dos ultimos 30 dias do
+  -- ativo, em %; `z_sardinha` z de 30 dias do long/short das CONTAS na hora antes do fechamento da
+  -- vela (o F1 do T9); `z_baleia` o mesmo para as posicoes dos maiores menos a sardinha. NULL = nao
+  -- medido. Anotacao: nenhuma regra le estas colunas. Existem para julgar ao vivo se alguma delas
+  -- separa o sinal que paga, porque o historico de quase todas ja foi gasto.
+  fg INTEGER, primaria TEXT, funding30 REAL, z_sardinha REAL, z_baleia REAL);
 
 CREATE TABLE IF NOT EXISTS posicoes(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ativo TEXT, direcao TEXT, entrada REAL,
@@ -521,7 +538,11 @@ def _migrar(c):
                             ("parede_4h", "REAL"),                      # [SR-3] nivel do 4h a frente
                             ("dvol_pct", "REAL"),                       # [DV-1] DVOL de ontem
                             ("vol_rel", "REAL"),                        # [VR-1] volume da hora
-                            ("nota", "REAL")],                          # [NT-1] nota do M2
+                            ("nota", "REAL"),                          # [NT-1] nota do M2
+                            ("fase_d1", "TEXT"), ("marcas_d1", "TEXT"),   # [VIR-B] virada do diario
+                            ("fg", "INTEGER"), ("primaria", "TEXT"),      # [MKT-1] leitura de
+                            ("funding30", "REAL"), ("z_sardinha", "REAL"),  # mercado
+                            ("z_baleia", "REAL")],
                  "posicoes": [("conviccao", "REAL"), ("sinal_id", "INTEGER"),
                               ("taxa_entrada", "REAL"),
                               ("stop_abertura", "REAL"), ("risco_abertura", "REAL"),

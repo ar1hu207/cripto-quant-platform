@@ -8,7 +8,10 @@
      de mock;
    - painel do ativo: /analise (leitura e EMA/Bollinger do PRÓPRIO motor, paridade), /smartmoney, /book;
      Donchian 20 e RSI 14 calculados aqui sobre o /candles;
-   - Mercado: /sentimento e /funding (60 s) + o mapa de calor das variações 24 h do screener.
+   - Mercado: /sentimento e /funding (60 s) + o mapa de calor das variações 24 h do screener;
+   - Radar de virada: /radar (na abertura e a cada 10 min; a leitura só muda na virada do dia UTC). É a
+     leitura do diário FECHADO pelo virada.py do motor, a mesma gravada em cada sinal. Não é sinal:
+     nenhuma ordem lê.
    Fora do mock, declarado: dominância BTC e fluxo taker por par na tabela (nenhuma rota entrega em lote),
    notas do dono por ativo (não há tabela nem rota) e a Pítia (F7). */
 (function () {
@@ -60,6 +63,12 @@
   '.v-analise .heat button b{display:block;font-size:11px}' +
   '.v-analise .heat-l{display:flex;gap:12px;font-family:var(--f-mono);font-size:10.5px;color:var(--mute);margin-top:8px;flex-wrap:wrap}' +
   '.v-analise .heat-l i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}' +
+  '.v-analise .rd-am{font-size:12.5px;color:var(--txt2);margin-bottom:10px}' +
+  '.v-analise .rd-m{display:inline-flex;gap:3px;vertical-align:middle;margin-right:6px}' +
+  '.v-analise .rd-m i{font-style:normal;font-family:var(--f-mono);font-size:10.5px;width:18px;height:18px;display:grid;place-items:center;border-radius:5px;border:1px solid var(--line2);color:var(--mute);opacity:.65}' +
+  '.v-analise .rd-m i.on{color:var(--accent);border-color:rgba(var(--accent-rgb),var(--glow));background:rgba(var(--accent-rgb),.1);opacity:1}' +
+  '.v-analise .rd-rest{display:grid;gap:5px;font-size:12px;color:var(--txt2);margin-top:12px}' +
+  '.v-analise .rd-rest b{font-family:var(--f-mono);font-weight:400;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--mute);margin-right:8px}' +
   '@media (max-width:1100px){.v-analise .row-ch{grid-template-columns:1fr}.v-analise .mk{grid-template-columns:auto minmax(0,1fr)}.v-analise .mk .heatw{grid-column:1/-1}}' +
   '@media (max-width:640px){.v-analise .chart{height:300px}.v-analise .mk{grid-template-columns:1fr;justify-items:stretch}.v-analise .fg{justify-self:center}.v-analise .heat{grid-template-columns:repeat(4,minmax(0,1fr))}.v-analise .flt .fill{margin-left:0;width:100%}}' +
   '</style>';
@@ -79,6 +88,8 @@
       '<aside class="card" id="an-at"><div class="skel"></div></aside>' +
     '</section>' +
     '<section class="card"><div class="card-head"><h2 class="h2">Mercado</h2><span class="count mute" id="an-mk-t">—</span></div><div class="mk" id="an-mk"><div class="skel"></div></div></section>' +
+    '<section class="card"><div class="card-head"><h2 class="h2">Radar de virada</h2><span class="count mute" id="an-rd-t">—</span></div><div id="an-rd"><div class="skel"></div></div>' +
+      '<div class="foot">Leitura do diário fechado, não é sinal: nenhuma ordem lê este cartão. Marcas na mínima do fundo: V clímax de volume · S varreu a mínima de 20 dias e voltou · D mínima mais baixa com RSI mais alto · T nove dias seguidos de queda. Medido em 04/12 (2020 a 2026): fundo com duas marcas ou mais rendeu +0,32R e +0,72R por tentativa e entrou 18 a 20 dias antes do filtro diário; sem marca nenhuma, −0,09R e −0,19R. Como regra do bot, não passou.</div></section>' +
   '</div>';
 
   var S = null;
@@ -208,6 +219,8 @@
     if (S.bk) it.push(['Fluxo taker ' + F.f0(S.bk.fluxo_comprador) + '% comprador', 'book ±1%: ' + F.f0(S.bk.pressao_compra) + '% compra · grande: ' + S.bk.lado_grande, S.bk.fluxo_comprador >= 50 ? 'long' : 'short', S.bk.fluxo_comprador >= 50 ? 'compra' : 'venda']);
     if (S.sm && S.sm.funding_pct != null) it.push(['Funding ' + F.pct(S.sm.funding_pct, 4), S.sm.leitura_funding || '', S.sm.funding_pct < 0 ? 'short' : 'neutro', S.sm.funding_pct < 0 ? 'negativo' : 'positivo']);
     if (x.td) it.push(['Tendência 1d ' + x.td, x.t1 ? (x.t1 === x.td ? 'alinhada com o 1h' : '1h em ' + x.t1) : '', x.td === 'alta' ? 'long' : x.td === 'baixa' ? 'short' : 'neutro', x.td]);
+    var rd = (S.radar || {})[a];
+    if (rd && rd.fase) { var rf = RD_FASE[rd.fase] || [String(rd.fase), 'neutro']; it.push(['Virada no diário: ' + rf[0], rd.marcas ? 'exaustão ' + rd.forca + (rd.marcas.length ? ' (' + rd.marcas.join(' ') + ')' : '') + ' · confirmado há ' + F.f0(rd.dias_confirmacao) + ' d' : 'leitura do dia fechado, não é sinal', rf[1], rd.forca || (rd.regime === 1 ? 'alta' : 'baixa')]); }
     h += it.length ? '<ul class="why">' + it.map(function (w) { return '<li><span>' + A.esc(w[0]) + '<small>' + A.esc(w[1]) + '</small></span><span class="chip ' + w[2] + '">' + A.esc(w[3]) + '</span></li>'; }).join('') + '</ul>' : '<div class="skel"></div>';
     if (S.sm && ((S.sm.liquidez_acima || []).length || (S.sm.liquidez_abaixo || []).length)) h += '<div class="mute" style="font-size:11px;margin-top:8px;font-family:var(--f-mono)">liquidez acima ' + (S.sm.liquidez_acima || []).map(F.px).join(' · ') + '<br>liquidez abaixo ' + (S.sm.liquidez_abaixo || []).map(F.px).join(' · ') + '</div>';
     h += '<div class="sec">posição e sinal</div>';
@@ -237,9 +250,55 @@
     $('an-mk').innerHTML = g + kv + heat;
   }
 
+  /* ---------- radar de virada ---------- */
+  /* Classe e texto saem SEMPRE destas tabelas, nunca do que o backend mandou: o que vem de lá entra
+     no HTML só por A.esc (texto) ou por F.* (número). */
+  var RD_FASE = { queda: ['em queda', 'neutro'], repique: ['repique', 'info'], fundo_mais_alto: ['fundo mais alto', 'info'], rompeu: ['rompeu o topo do repique', 'info'], alta: ['em alta', 'neutro'], recuo: ['recuo', 'warn'], topo_mais_baixo: ['topo mais baixo', 'warn'], perdeu: ['perdeu o fundo do recuo', 'warn'] };
+  var RD_MARCA = [['V', 'clímax de volume na mínima'], ['S', 'varreu a mínima de 20 dias e voltou'], ['D', 'mínima mais baixa com RSI mais alto'], ['T', 'nove dias seguidos de queda']];
+  var RD_FORCA = { forte: 'long', fraca: 'neutro', sem: 'warn' };
+  var RD_FUNDO = { repique: 1, fundo_mais_alto: 1, rompeu: 1 }, RD_TOPO = { recuo: 1, topo_mais_baixo: 1, perdeu: 1 };
+  async function radar() {
+    var me = S, v = null, erro = null;
+    try { v = await A.api('/radar'); } catch (e) { erro = e; }
+    if (S !== me) return;
+    if (erro || !v) { if (!S.rd) $('an-rd').innerHTML = '<div class="mute" style="font-size:12.5px">' + (erro && erro.status === 404 ? 'O backend ainda não tem o radar: falta o deploy no servidor.' : 'Não consegui ler o /radar (' + A.esc(erro ? A.erroTxt(erro) : 'resposta vazia') + ').') + '</div>'; return; }
+    S.rd = v; S.radar = {}; (v.ativos || []).forEach(function (x) { S.radar[x.ativo] = x; });
+    radarTabela(); painel();
+  }
+  function rdLinha(x) {
+    var f = RD_FASE[x.fase] || [String(x.fase), 'neutro'], m = x.marcas;
+    var d = x.d1 === 1 ? ['só compra', 'long'] : x.d1 === -1 ? ['só venda', 'short'] : x.d1 === 0 ? ['nenhum lado', 'neutro'] : null;
+    var ex = m ? '<span class="rd-m">' + RD_MARCA.map(function (k) { var on = m.indexOf(k[0]) >= 0; return '<i class="' + (on ? 'on' : '') + '" title="' + k[1] + (on ? '' : ': não') + '">' + k[0] + '</i>'; }).join('') + '</span><span class="chip ' + (RD_FORCA[x.forca] || 'neutro') + '">' + A.esc(x.forca) + '</span>' : '<span class="mute">' + (RD_FUNDO[x.fase] ? 'sem leitura' : '—') + '</span>';
+    return '<tr class="' + (x.ativo === S.ativo ? 'is-on' : '') + '"><td class="par"><b>' + A.esc(F.par(x.ativo)) + '</b><span>' + A.esc(x.ativo) + '</span></td>' +
+      '<td>' + (d ? '<span class="chip ' + d[1] + '">' + d[0] + '</span>' : '<span class="mute">—</span>') + '</td>' +
+      '<td><span class="chip ' + f[1] + '">' + A.esc(f[0]) + '</span></td><td>' + ex + '</td>' +
+      '<td class="mono num">' + (x.dias_confirmacao != null ? F.f0(x.dias_confirmacao) + ' d' : '—') + '</td>' +
+      '<td class="mono num ' + (x.var_entrada_pct != null ? F.cls(x.var_entrada_pct) : '') + '">' + (x.var_entrada_pct != null ? F.pct(x.var_entrada_pct, 1) : '—') + '</td>' +
+      '<td class="mono num">' + (x.stop != null ? F.px(x.stop) + ' <span class="mute">a ' + F.f1(x.dist_stop_pct) + '%</span>' : '—') + '</td>' +
+      '<td><button type="button" class="btn ghost sm" data-ver="' + A.esc(x.ativo) + '">ver</button></td></tr>';
+  }
+  function radarTabela() {
+    var v = S.rd; if (!v) return;
+    var l = v.ativos || [], am = v.amplitude || {};
+    var fundos = l.filter(function (x) { return RD_FUNDO[x.fase]; }).sort(function (a, b) { return (b.n_marcas == null ? -1 : b.n_marcas) - (a.n_marcas == null ? -1 : a.n_marcas) || (a.dias_confirmacao || 0) - (b.dias_confirmacao || 0); });
+    var topos = l.filter(function (x) { return RD_TOPO[x.fase]; });
+    var nomes = function (lista) { return lista.map(function (x) { return A.esc(F.par(typeof x === 'string' ? x : x.ativo)); }).join(' · '); };
+    var amTxt = am.lado === 1 ? 'Mercado: o último impulso de amplitude foi de alta' : am.lado === -1 ? 'Mercado: o último impulso de amplitude foi de baixa' : 'Mercado: sem impulso de amplitude no histórico lido';
+    if (am.z != null) amTxt += ' · ' + F.f0(am.z * 100) + '% das ' + F.f0(am.n) + ' moedas fechando em alta (média de 10 dias)';
+    var h = '<div class="rd-am">' + amTxt + '</div>';
+    h += '<div class="tablewrap"><table class="tbl"><thead><tr><th>Par</th><th>Filtro diário</th><th>Fase</th><th>Exaustão no fundo</th><th class="num">Confirmado há</th><th class="num">Desde então</th><th class="num">Stop da tentativa</th><th></th></tr></thead><tbody>' +
+      (fundos.concat(topos).map(rdLinha).join('') || '<tr><td colspan="8" class="mute">Nenhuma moeda com fundo ou topo em formação no diário fechado.</td></tr>') + '</tbody></table></div>';
+    var resto = [['em queda, sem tentativa', l.filter(function (x) { return x.fase === 'queda'; })], ['em alta', l.filter(function (x) { return x.fase === 'alta'; })], ['sem leitura', l.filter(function (x) { return !x.fase; })], ['sem diário agora', v.falhas || []]]
+      .filter(function (r) { return r[1].length; }).map(function (r) { return '<div><b>' + r[0] + '</b>' + nomes(r[1]) + '</div>'; }).join('');
+    if (resto) h += '<div class="rd-rest">' + resto + '</div>';
+    $('an-rd').innerHTML = h;
+    var dia = String(v.dia_fechado || '').split('-');
+    $('an-rd-t').textContent = (dia.length === 3 ? 'diário fechado de ' + dia[2] + '/' + dia[1] + ' · ' : '') + fundos.length + (fundos.length === 1 ? ' fundo' : ' fundos') + ' e ' + topos.length + (topos.length === 1 ? ' topo' : ' topos') + ' em formação';
+  }
+
   function seleciona(a) {
     if (!a || a === S.ativo) return; S.ativo = a; S.sm = null; S.bk = null; A.store.set('pulse.analise.par', a);
-    tabela(); painel(); grafico(); extras();
+    tabela(); painel(); grafico(); extras(); radarTabela();
     if (window.innerWidth < 1100) $('an-chart').scrollIntoView({ behavior: A.RM ? 'auto' : 'smooth', block: 'start' });
   }
   function render(e) {
@@ -247,7 +306,7 @@
     if (primeira) {
       var l = pares(e), g = A.store.get('pulse.analise.par');
       S.ativo = ((e.pendentes || [])[0] || {}).ativo || (l.indexOf(g) >= 0 ? g : l[0]) || 'BTC/USDT';
-      tabela(); painel(); grafico(); extras(); precos(); varre(); mercado();
+      tabela(); painel(); grafico(); extras(); precos(); varre(); mercado(); radar();
       return;
     }
     tabela(); painel();
@@ -276,7 +335,7 @@
       });
       root.addEventListener('click', function (ev) { var tr = ev.target.closest('tbody tr'); if (tr && !ev.target.closest('button') && S) { var b = tr.querySelector('[data-ver]'); if (b) seleciona(b.dataset.ver); } });
       $('an-q').addEventListener('input', function () { if (S) tabela(); });
-      S.timers.push(setInterval(function () { if (!document.hidden) precos(); }, 15000), setInterval(function () { if (!document.hidden) mercado(); }, 60000), setInterval(function () { if (!document.hidden) varre(); }, 300000));
+      S.timers.push(setInterval(function () { if (!document.hidden) precos(); }, 15000), setInterval(function () { if (!document.hidden) mercado(); }, 60000), setInterval(function () { if (!document.hidden) varre(); }, 300000), setInterval(function () { if (!document.hidden) radar(); }, 600000));
       if (A.estado) render(A.estado);
     },
     destroy: function () {
