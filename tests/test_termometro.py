@@ -283,7 +283,9 @@ def _leituras(monkeypatch, z_pedidos=None):
     monkeypatch.setattr(T, "_fonte_fg", lambda: {"valor": 5, "label": "Extreme Fear"})
     monkeypatch.setattr(T, "_velas", lambda a, tf, limit: [[i * DIA, x, x, x, x, 1.0] for i, x in
                                                             enumerate(np.linspace(300, 100, 260))])
-    monkeypatch.setattr(T, "_hist_funding", lambda a, s: [{"timestamp": int(time.time() * 1000 - k * 8 * HORA),
+    # registros a 4 h, 12 h, 20 h...: nenhum cai na borda dos 30 dias, onde entraria ou não
+    # conforme o milissegundo entre o dublê e a conta
+    monkeypatch.setattr(T, "_hist_funding", lambda a, s: [{"timestamp": int(time.time() * 1000 - (k * 8 + 4) * HORA),
                                                            "fundingRate": -0.0003} for k in range(100)])
 
     def z(ativo, ref_ms=None, agora_ms=None):
