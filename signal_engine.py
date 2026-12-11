@@ -879,7 +879,12 @@ def _varrer_exaustao(cfg, ativos, tfs, ts):
     `barrado_liq`, que o auto-trader não lê: é o registro de quantas vezes a antimanipulação agiu,
     e o desfecho de 24 h dele diz se ela acertou."""
     if not _verdade(cfg.get("dx_ativo")):
-        liquidacoes.parar()
+        # [SC-1] A saída por cascata também lê o coletor: com ela ligada ele fica de pé mesmo
+        # sem o decisor (na corretora nenhum dos dois roda, e o coletor não sobe).
+        if str(cfg.get("sc_modo", "off")) in ("sombra", "ativo") and not execucao.habilitada():
+            liquidacoes.iniciar(ativos)
+        else:
+            liquidacoes.parar()
         return 0
     if execucao.habilitada():
         return 0

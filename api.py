@@ -37,6 +37,7 @@ import signal_engine
 import mercado
 import dca
 import autotrader
+import cascata
 import execucao
 import logbot
 import push
@@ -162,6 +163,13 @@ def worker():
                     log(f"reconciliação com a corretora falhou: {type(e).__name__}: {e}", "error")
             simulador.processar_ordens()                # [EX-1] ordens post-only: enche ou expira
             simulador.atualizar()                       # marca/fecha posições no preço real
+            # [SC-1] Saída por cascata contra, DEPOIS da marcação: stop e trailing já rodaram
+            # neste ciclo. Try próprio: rede que falha aqui não tira do ciclo o resto dele.
+            try:
+                cascata.verificar()
+            except Exception as e:
+                _health["erros"] += 1
+                log(f"[SC-1] saída por cascata falhou: {type(e).__name__}: {e}", "error")
             # [F-9] o gestor de saída só roda no ciclo quando o auto-trader PODE agir sobre ele;
             # com o trailing ligado (o vivo), quem pede é o painel, sob demanda (`GET /saidas`).
             saidas = _calcular_saidas() if _saidas_decidem(db.get_config()) else []
@@ -648,6 +656,8 @@ CONFIG_CATALOGO = {
     # [DX-1] decisor de exaustão (exaustao.py) e o coletor de liquidações que sobe com ele
     "dx_ativo":             ("bool",),
     "dx_exclusivo":         ("bool",),
+    # [SC-1] saída por cascata contra (cascata.py): fecha a perdedora antes do stop
+    "sc_modo":              ("enum", cascata.MODOS),
     # [LIVE-2] conta em corretora (execucao.py). `corretora` é a chave que troca papel por
     # ordem de verdade; o `POST /config` só a aceita na instância habilitada, com o livro vazio
     # (`execucao.trocar_modo`). `trava_total_em` e `corretora_ns` são ESTADO e não estão aqui,
@@ -719,6 +729,18 @@ CONFIG_RACIONAL = {
         "Nasce DESLIGADO. Ligado, o auto-trader só abre sinais do decisor de exaustão; os de "
         "tendência seguem gravados e com desfecho de 24 h. Decisão do dono para a conta A em "
         "11/12/2026, para o placar do decisor não se misturar com o rompimento."),
+    "sc_modo": (
+        "Nasce OFF nas cinco contas. Saída por cascata contra (`cascata.py`, regra sc-v1, pedido "
+        "do dono em 11/12/2026 depois do flush da abertura de Nova York): com a posição PERDENDO, "
+        "se o preço andou >= 0,5R contra ela em 15 min e o combustível é do lado dela "
+        "(liquidações do lado da posição >= 3x as do outro lado e >= 0,2% do volume do futuro, "
+        "ou open interest -0,75% na janela), fecha a mercado antes do stop (`cascata-contra`). "
+        "Nunca alarga o stop: isso afrouxaria guarda de risco. A vencedora fica com o trailing. "
+        "`sombra` só grava o disparo em `saidas_cascata`, sem tocar na posição. NÃO É MEDIDO NO "
+        "HISTÓRICO: liquidação não tem histórico, e toda saída dinâmica medida até hoje perdeu "
+        "para a engessada (T50/T51, T71, T79); a pista a favor é do T22 (depois de cascata de "
+        "alta o preço continua). O dono pediu `ativo` na conta A em 11/12, sabendo que o placar "
+        "da A passa a misturar o DX-1 e esta saída. Recusado na conta que opera em corretora."),
     "risco_por_trade": (
         "VIVO 3%. A base (§5, linhas 178-182) põe 0,5-1% como conservador, 1-2% moderado e "
         "chama >3% de território de ruína em sequência de perdas. MANTIDO em 3% por decisão "
@@ -1141,6 +1163,8 @@ def _validar_cruzado(aceitos):
     # a escada do RUNBOOK-VM §0.1, e o decisor ainda não passou por ela.
     if str(aceitos.get("dx_ativo", "0")) in _LIGADO and execucao.habilitada():
         return ["'dx_ativo': o decisor de exaustão não liga na conta que opera em corretora"]
+    if str(aceitos.get("sc_modo", "off")) != "off" and execucao.habilitada():
+        return ["'sc_modo': a saída por cascata não liga na conta que opera em corretora"]
     if not {"auto_lev_min", "auto_lev_max"} & aceitos.keys():
         return []
     try:
