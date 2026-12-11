@@ -245,6 +245,16 @@
     if (!r.ok) { var t = await r.text().catch(function () { return ''; }); var e = new Error(t || ('HTTP ' + r.status)); e.status = r.status; throw e; }
     return r.json();
   }
+  /* [DX-1] LEITURA de outra conta, com a mesma credencial (as cinco ficam atrás do mesmo login): o
+     placar do decisor na A compara com B, C e D no mesmo período. Só GET, sem o reenvio do 401 do
+     apiFetch: quem chama trata o erro como "sem leitura daquela conta". */
+  async function apiConta(c, path) {
+    if (!Object.prototype.hasOwnProperty.call(CONTAS, c)) throw new Error('conta desconhecida');
+    var h = {}; if (cred) h.Authorization = cred;
+    var r = await fetch(BASE + CONTAS[c].rota + path, { headers: h });
+    if (!r.ok) { var e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+    return r.json();
+  }
   /* Mensagem legível de um erro de rota (o FastAPI devolve {"detail": ...}). */
   function erroTxt(e) {
     var m = (e && e.message) || String(e);
@@ -352,7 +362,7 @@
     API: API, store: store, fmt: fmt, esc: esc,
     ts: ts, dia: dia, ddmm: ddmm, hhmm: hhmm, idade: idade, hoje: hoje,
     on: on, off: off, emit: emit, toast: toast,
-    api: api, apiFetch: apiFetch, erroTxt: erroTxt, saude: saude,
+    api: api, apiFetch: apiFetch, apiConta: apiConta, erroTxt: erroTxt, saude: saude,
     carregar: carregar, iniciar: iniciar, parar: parar, sair: sair, trocaConta: trocaConta,
     get estado() { return estado; }, get online() { return online; },
     lib: lib, cor: cor, rgba: rgba, lwcLocal: lwcLocal, expR: expR,

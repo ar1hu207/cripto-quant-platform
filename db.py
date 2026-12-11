@@ -192,6 +192,14 @@ CREATE TABLE IF NOT EXISTS fills(
   ts TEXT,               -- naive, hora de Sao Paulo (CLAUDE.md §1)
   posicao_id INTEGER,
   papel TEXT);           -- entrada | saida
+
+-- [DX-1] Liquidacoes da Binance USDS-M, coletadas ao vivo (`liquidacoes.py`): a Binance nao
+-- serve historico delas. Blocos de 5 min por simbolo e lado da POSICAO liquidada ('long' =
+-- ordem forcada de venda). Subestima o volume (a Binance manda no maximo 1 evento por simbolo
+-- por segundo): e medidor de intensidade. Retencao de 14 dias, podada pelo proprio coletor.
+CREATE TABLE IF NOT EXISTS liquidacoes(
+  bloco_ms INTEGER, simbolo TEXT, lado TEXT, usd REAL, n INTEGER,
+  PRIMARY KEY(bloco_ms, simbolo, lado));
 """
 
 # Fonte UNICA da verdade dos parametros do sistema. [P2-16]
@@ -364,6 +372,12 @@ CONFIG_PADRAO = {
     # [TD-1] Só entra a favor da tendência do DIÁRIO do próprio ativo (T38). Nasce desligado;
     # a conta B liga. d1 = EMA20 e close do lado certo da EMA50; d2 = só o cruzamento.
     "tendencia_filtro": "off",    # off | d1 | d2 -- ver tendencia.py
+    # [DX-1] Decisor de exaustao (`exaustao.py`): entra a favor do diario quando o movimento
+    # contrario satura, com o coletor de liquidacoes ligado junto. Pedido do dono em 11/12 para a
+    # conta A. Nasce desligado nas cinco; `dx_exclusivo` faz o auto-trader abrir SO o decisor (a
+    # tendencia segue gravando sinais, para o desfecho de 24 h continuar medindo as duas).
+    "dx_ativo": "0",
+    "dx_exclusivo": "0",
     # [LIVE-2] Onde as ordens sao EXECUTADAS. Nasce "papel": o comportamento de sempre, e nada
     # muda ate o dono trocar. "demo" = Binance Demo Trading (ordens de verdade, dinheiro
     # ficticio); "binance" = dinheiro real. Fora do papel o livro (este banco) passa a ser a
@@ -542,7 +556,8 @@ def _migrar(c):
                             ("fase_d1", "TEXT"), ("marcas_d1", "TEXT"),   # [VIR-B] virada do diario
                             ("fg", "INTEGER"), ("primaria", "TEXT"),      # [MKT-1] leitura de
                             ("funding30", "REAL"), ("z_sardinha", "REAL"),  # mercado
-                            ("z_baleia", "REAL")],
+                            ("z_baleia", "REAL"),
+                            ("dx", "TEXT")],                              # [DX-1] pecas do decisor, JSON
                  "posicoes": [("conviccao", "REAL"), ("sinal_id", "INTEGER"),
                               ("taxa_entrada", "REAL"),
                               ("stop_abertura", "REAL"), ("risco_abertura", "REAL"),

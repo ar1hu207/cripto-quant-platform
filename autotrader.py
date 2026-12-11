@@ -450,9 +450,15 @@ def auto_executar(saidas=None):
             return 0
 
     exige_fluxo = _verdade(cfg.get("exigir_fluxo", "1"))
+    # [DX-1] `dx_exclusivo`: a conta roda SÓ o decisor de exaustão (decisão do dono em 11/12 para
+    # a conta A, para a medição dele não se misturar com a tendência). Filtro na FILA, e não no
+    # scan: os sinais de tendência seguem gravados e ganham o desfecho de 24 h, então a comparação
+    # das duas regras no mesmo período continua possível na própria conta.
+    so_dx = _verdade(cfg.get("dx_exclusivo", "0"))
     novos = db.listar("sinais", 80, "WHERE status='novo'")
     cands = [s for s in novos
-             if (s["conviccao"] or 0) >= conv_min
+             if (not so_dx or s.get("tipo") == "exaustao")
+             and (s["conviccao"] or 0) >= conv_min
              and s["ativo"] not in ativos_abertos
              and s["ativo"] not in em_cooldown
              and fresco(s)

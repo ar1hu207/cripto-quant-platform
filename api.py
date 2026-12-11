@@ -7,6 +7,7 @@ Rodar:  uvicorn api:app --port 8000      |  Docs: http://localhost:8000/docs
 """
 import base64
 import contextlib
+import json
 import os
 import re
 import secrets
@@ -43,6 +44,8 @@ import tendencia
 import termometro
 import virada
 import dvol
+import exaustao
+import liquidacoes
 from logbot import log
 from versao import VERSAO
 
@@ -642,6 +645,9 @@ CONFIG_CATALOGO = {
     "recupera_lacuna_min":  ("float", 1.0, 1440.0),
     # [TD-1] filtro de lado pela tendência do diário (tendencia.py, T38)
     "tendencia_filtro":     ("enum", ("off", "d1", "d2")),
+    # [DX-1] decisor de exaustão (exaustao.py) e o coletor de liquidações que sobe com ele
+    "dx_ativo":             ("bool",),
+    "dx_exclusivo":         ("bool",),
     # [LIVE-2] conta em corretora (execucao.py). `corretora` é a chave que troca papel por
     # ordem de verdade; o `POST /config` só a aceita na instância habilitada, com o livro vazio
     # (`execucao.trocar_modo`). `trava_total_em` e `corretora_ns` são ESTADO e não estão aqui,
@@ -699,6 +705,20 @@ CONFIG_CATALOGO = {
 # Formato: texto por chave, servido pelo `GET /catalogo`. Chave sem racional aqui é chave sem
 # decisão registrada — e o `None` no catálogo diz isso em vez de inventar uma justificativa.
 CONFIG_RACIONAL = {
+    "dx_ativo": (
+        "Nasce DESLIGADO nas cinco contas. Liga o decisor de exaustão (`exaustao.py`, regra dx-v1, "
+        "pedido do dono em 11/12/2026): entra A FAVOR do diário (d1) quando o movimento contrário "
+        "satura e perde força, com nota de saturação 0-100 (RSI, fluxo taker, distância da média, "
+        "posicionamento da sardinha, open interest, liquidações) e barra a entrada quando há "
+        "cascata de liquidação na direção dela (`barrado_liq`). Sobe junto o coletor de "
+        "liquidações da Binance. NÃO É MEDIDO NO HISTÓRICO: liquidação não tem histórico, e as "
+        "peças que têm reprovaram sozinhas (RSI(2) no T84, comprar fundo contra o d1 no T89); a "
+        "única pista vizinha é o respiro a favor do d1 (T96-T98, +0,12 a +0,21R, sem voto). O juiz "
+        "é o placar ao vivo da aba Mercado contra B, C e D. Recusado na conta que opera em corretora."),
+    "dx_exclusivo": (
+        "Nasce DESLIGADO. Ligado, o auto-trader só abre sinais do decisor de exaustão; os de "
+        "tendência seguem gravados e com desfecho de 24 h. Decisão do dono para a conta A em "
+        "11/12/2026, para o placar do decisor não se misturar com o rompimento."),
     "risco_por_trade": (
         "VIVO 3%. A base (§5, linhas 178-182) põe 0,5-1% como conservador, 1-2% moderado e "
         "chama >3% de território de ruína em sequência de perdas. MANTIDO em 3% por decisão "
@@ -1117,6 +1137,10 @@ def _validar_cruzado(aceitos):
     propósito (`tests/test_sizing.py` trava isso, para o erro não virar 1x calado), então o
     "TETO de alavancagem" do painel deixava de ser teto. Recusar aqui fecha o caso sem mexer
     naquela decisão. O valor que não veio no corpo é o que está gravado."""
+    # [DX-1] Estratégia nova não entra na conta que opera em corretora pelo painel: lá a ordem é
+    # a escada do RUNBOOK-VM §0.1, e o decisor ainda não passou por ela.
+    if str(aceitos.get("dx_ativo", "0")) in _LIGADO and execucao.habilitada():
+        return ["'dx_ativo': o decisor de exaustão não liga na conta que opera em corretora"]
     if not {"auto_lev_min", "auto_lev_max"} & aceitos.keys():
         return []
     try:
@@ -1768,6 +1792,76 @@ RADAR_FALHA_TTL_S = 60
 RADAR_DESISTE = 3       # falhas seguidas, sem nenhum acerto, que valem "a corretora está fora"
 _radar = {"chave": None, "v": None, "t": None}
 _radar_lock = threading.Lock()
+
+
+DECISOR_GATILHOS = 40
+
+
+def _placar(con, desde, tipo=None):
+    """Trades fechados desde `desde` (todos, ou só os do `tipo` de sinal), com o R de cada um
+    sobre o risco da abertura. R sem `risco_abertura` (trade antigo) fica de fora da soma de R."""
+    q = ("SELECT t.pnl_reais, t.risco_abertura FROM trades t LEFT JOIN sinais s ON s.id=t.sinal_id "
+         "WHERE t.fechado_em >= ?")
+    args = [desde or ""]
+    if tipo:
+        q += " AND s.tipo = ?"
+        args.append(tipo)
+    linhas = con.execute(q, args).fetchall()
+    pnl = [float(r["pnl_reais"] or 0) for r in linhas]
+    rs = [float(r["pnl_reais"] or 0) / float(r["risco_abertura"])
+          for r in linhas if r["risco_abertura"] and float(r["risco_abertura"]) > 0]
+    return {"n": len(pnl), "ganhos": sum(1 for x in pnl if x > 0),
+            "pnl": round(sum(pnl), 2), "r_soma": round(sum(rs), 2),
+            "r_medio": round(sum(rs) / len(rs), 3) if rs else None}
+
+
+@app.get("/decisor")
+def decisor(desde: Optional[str] = None):
+    """[DX-1] O medidor do decisor de exaustão. LEITURA, fora do `/estado` (a franquia de saída,
+    CLAUDE.md §2): o painel pede esta rota na aba Mercado, a cada 5 min.
+
+    `desde`: início da medição = a última vez que `dx_ativo` foi LIGADO (`config_auditoria`), ou o
+    parâmetro, que o painel usa para pedir o placar das contas B, C e D no mesmo período.
+    `placar`: trades fechados desde então, do decisor e de todos os tipos. `gatilhos`: os últimos
+    sinais do decisor, inclusive os barrados por cascata, com o desfecho hipotético de 24 h
+    (1R simétrico, a mesma régua dos outros sinais). `leituras`: a última leitura de cada moeda
+    e gráfico na varredura (lado do diário, se há movimento contrário, a nota parcial).
+    `liquidacoes`: o estado do coletor e o liquidado na última hora por moeda."""
+    cfg = db.get_config()
+    with db.conectar() as con:
+        if desde is None:
+            r = con.execute("SELECT ts FROM config_auditoria WHERE chave='dx_ativo' AND valor_novo "
+                            "IN ('1','true','True') ORDER BY id DESC LIMIT 1").fetchone()
+            desde = r["ts"] if r else None
+        placar = {"exaustao": _placar(con, desde, exaustao.TIPO), "todos": _placar(con, desde)}
+        gat = [dict(x) for x in con.execute(
+            "SELECT id,ts,ativo,tf,direcao,conviccao,status,rejeicao,preco,stop_sugerido,desfecho,"
+            "preco_24h,dx FROM sinais WHERE tipo=? ORDER BY id DESC LIMIT ?",
+            (exaustao.TIPO, DECISOR_GATILHOS))]
+        hipot = {}
+        for x in con.execute("SELECT CASE WHEN status=? THEN 'barrado' ELSE 'liberado' END AS g, "
+                             "desfecho, COUNT(*) AS n FROM sinais WHERE tipo=? AND desfecho IS NOT "
+                             "NULL AND ts >= ? GROUP BY g, desfecho",
+                             (exaustao.BARRADO, exaustao.TIPO, desde or "")):
+            hipot.setdefault(x["g"], {})[x["desfecho"]] = x["n"]
+        corte = int(time.time() * 1000 - 3_600_000)
+        liq = [dict(x) for x in con.execute(
+            "SELECT simbolo, SUM(CASE WHEN lado='long' THEN usd ELSE 0 END) AS long, "
+            "SUM(CASE WHEN lado='short' THEN usd ELSE 0 END) AS short FROM liquidacoes "
+            "WHERE bloco_ms >= ? GROUP BY simbolo ORDER BY long+short DESC LIMIT 12", (corte,))]
+    for g in gat:
+        try:
+            g["dx"] = json.loads(g["dx"]) if g["dx"] else None
+        except ValueError:
+            g["dx"] = None
+    leit = sorted(exaustao.leituras.values(),
+                  key=lambda x: (-(x.get("nota") or -1), -(x.get("pre_nota") or -1)))
+    return {"ligado": str(cfg.get("dx_ativo", "0")) in _LIGADO,
+            "exclusivo": str(cfg.get("dx_exclusivo", "0")) in _LIGADO,
+            "regra": exaustao.VERSAO_REGRA, "nota_min": cfg.get("auto_conviccao_min"),
+            "desde": desde, "placar": placar, "hipotetico": hipot, "gatilhos": gat,
+            "leituras": leit[:60],
+            "liquidacoes": {"coletor": liquidacoes.estado(), "ultima_hora": liq}}
 
 
 @app.get("/radar")

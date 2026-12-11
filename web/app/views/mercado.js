@@ -34,6 +34,10 @@
   '.v-mercado .tf i.lv{color:var(--pos);border-color:rgba(var(--pos-rgb),.4)} .v-mercado .tf i.sv{color:var(--neg);border-color:rgba(var(--neg-rgb),.4)} .v-mercado .tf i.ok{font-weight:700}' +
   '.v-mercado .foot{font-family:var(--f-mono);font-size:11px;color:var(--mute);margin-top:10px;line-height:1.5}' +
   '.v-mercado .msg{font-size:12.5px;color:var(--mute)}' +
+  '.v-mercado .dx-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}' +
+  '@media (max-width:1180px){.v-mercado .dx-grid{grid-template-columns:minmax(0,1fr)}}' +
+  '.v-mercado .dx-bar{height:6px;border-radius:3px;background:var(--line2);position:relative;overflow:hidden;min-width:60px}' +
+  '.v-mercado .dx-bar i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:var(--accent);width:var(--w)}' +
   '</style>';
 
   var FASE = { queda: ['em queda', 'neutro'], repique: ['repique', 'info'], fundo_mais_alto: ['fundo mais alto', 'info'], rompeu: ['rompeu o topo do repique', 'info'], alta: ['em alta', 'neutro'], recuo: ['recuo', 'warn'], topo_mais_baixo: ['topo mais baixo', 'warn'], perdeu: ['perdeu o fundo do recuo', 'warn'] };
@@ -57,6 +61,10 @@
       '<article class="card"><div class="card-head"><h2 class="h2">Tendência por grau</h2><span class="count mute">primária · diário · gráfico do sinal</span></div><div class="mq-kv" id="mk-tend"><div class="skel"></div></div></article>' +
       '<article class="card"><div class="card-head"><h2 class="h2">Oportunidade</h2><span class="count mute">o que está fora do normal</span></div><div class="mq-kv" id="mk-opor"><div class="skel"></div></div></article>' +
     '</section>' +
+    '<section class="card" id="dx-card"><div class="card-head"><h2 class="h2">Decisor de exaustão</h2><span class="count mute" id="dx-st">—</span></div>' +
+      '<div class="dx-grid"><div class="mq-kv" id="dx-placar"><div class="skel"></div></div><div class="mq-kv" id="dx-agora"><div class="skel"></div></div></div>' +
+      '<div class="tablewrap"><table class="tbl"><thead><tr><th>Quando</th><th>Par</th><th>Lado</th><th class="num">Nota</th><th>O que fez</th><th>24 h depois (1R)</th></tr></thead><tbody id="dx-tb"><tr><td colspan="6"><div class="skel"></div></td></tr></tbody></table></div>' +
+      '<div class="foot">Entra a favor do diário quando o movimento contrário satura (RSI, fluxo taker, distância da média, sardinha, open interest, liquidações) e perde força. Barra quando há cascata de liquidação na direção da entrada: vender logo depois que os comprados foram liquidados é vender o fundo do pavio. Regra fixa antes do resultado; o juiz é este placar, contra B, C e D no mesmo período.</div></section>' +
     '<section class="card"><div class="card-head"><h2 class="h2">Moeda a moeda</h2><span class="count mute" id="mk-n">—</span></div>' +
       '<div class="tablewrap"><table class="tbl"><thead><tr><th>Par</th><th class="num">24 h</th><th>Diário</th><th class="num">Vira em 10 d a</th><th class="num">Se parar aqui</th><th>Fase da virada</th><th class="num">RSI d</th><th class="num">7 d</th><th class="num">Funding 30 d</th><th class="num">Sardinha z</th><th class="num">Baleia z</th><th id="mk-tfh">Gráfico do sinal</th></tr></thead><tbody id="mk-tb"><tr><td colspan="12"><div class="skel"></div></td></tr></tbody></table></div>' +
       '<div class="foot">Leitura, não sinal: nenhuma ordem lê esta tela. Cada número dela é gravado em cada sinal do motor, para medir ao vivo se separa o trade que paga. ' +
@@ -141,6 +149,72 @@
       '<td>' + graf + '</td></tr>';
   }
 
+  var DX_ST = { novo: ['na fila', 'info'], confirmado: ['entrou', 'long'], expirado: ['não entrou', 'neutro'], barrado_liq: ['barrado: cascata', 'warn'] };
+  var DX_FIM = { alvo: ['alvo', 'long'], stop: ['stop', 'short'], aberto: ['nem um nem outro', 'neutro'] };
+
+  function placarLinha(nome, p, sub) {
+    if (!p) return '<div><span class="k">' + A.esc(nome) + '</span><span class="v mute">sem leitura</span></div>';
+    return '<div><span class="k">' + A.esc(nome) + '</span><span class="v">' + F.f0(p.n) + ' trades · ' +
+      (num(p.r_soma) ? '<span class="' + F.cls(p.r_soma) + '">' + F.r(p.r_soma) + '</span>' : '—') + ' · <span class="' + F.cls(p.pnl) + '">' + F.money(p.pnl) + '</span></span>' +
+      '<small>' + (p.n ? F.f0(p.ganhos) + ' de ' + F.f0(p.n) + ' no lucro' + (num(p.r_medio) ? ' · média ' + F.r(p.r_medio) + ' por trade' : '') : 'nenhum trade fechado') + (sub ? ' · ' + A.esc(sub) : '') + '</small></div>';
+  }
+
+  function hip(g) {
+    g = g || {}; var a = +g.alvo || 0, s = +g.stop || 0, o = +g.aberto || 0, n = a + s + o;
+    return n ? F.f0(a) + ' alvo · ' + F.f0(s) + ' stop · ' + F.f0(o) + ' sem toque (' + F.f0(n) + ')' : 'nenhum com 24 h ainda';
+  }
+
+  function desenhaDx() {
+    var d = S && S.dx;
+    if (!d) return;
+    $('dx-st').textContent = (d.ligado ? 'ligado' + (d.exclusivo ? ', só ele opera' : ', junto da tendência') : 'desligado nesta conta') + ' · regra ' + d.regra + (d.desde ? ' · desde ' + A.dia(d.desde) : '');
+    var h = '<div class="grau">Placar desde que ligou</div>';
+    h += placarLinha('Decisor (' + A.NOME_CONTA + ')', d.placar && d.placar.exaustao, 'nota mínima ' + (d.nota_min == null ? '—' : d.nota_min));
+    h += placarLinha('Tudo que a ' + A.NOME_CONTA + ' fechou', d.placar && d.placar.todos);
+    ['B', 'C', 'D'].forEach(function (c) { if (c !== A.CONTA && S.cmp) h += placarLinha(A.CONTAS[c].nome + ' (' + A.CONTAS[c].papel + ')', S.cmp[c] && S.cmp[c].todos); });
+    h += '<div class="grau">Desfecho hipotético dos gatilhos (24 h, alvo = stop espelhado)</div>';
+    h += '<div><span class="k">Liberados</span><span class="v">' + hip((d.hipotetico || {}).liberado) + '</span></div>';
+    h += '<div><span class="k">Barrados por cascata</span><span class="v">' + hip((d.hipotetico || {}).barrado) + '</span><small>se o barrado bate mais stop que o liberado, a antimanipulação está acertando</small></div>';
+    $('dx-placar').innerHTML = h;
+    var c = (d.liquidacoes || {}).coletor || {}, l = (d.liquidacoes || {}).ultima_hora || [], lt = d.leituras || [];
+    var g = '<div class="grau">Agora</div>';
+    g += '<div><span class="k">Coletor de liquidações</span><span class="v">' + chip(c.saudavel ? ['recebendo', 'long'] : (c.ligado ? ['sem dado', 'warn'] : ['desligado', 'neutro'])) + '</span>' +
+      (c.erro ? '<small>' + A.esc(c.erro) + '</small>' : '') + '</div>';
+    g += '<div><span class="k">Liquidado na última hora</span><span class="v">' + F.f0(l.length) + ' moedas</span><small>' +
+      (l.length ? l.slice(0, 6).map(function (x) { return A.esc(x.simbolo) + ' comprados US$ ' + F.f0(x.long) + ' / vendidos US$ ' + F.f0(x.short); }).join(' · ') : 'nada registrado') + '</small></div>';
+    var quase = lt.filter(function (x) { return x.setup || num(x.nota); }).slice(0, 8);
+    g += '<div><span class="k">Saturando agora</span><span class="v">' + F.f0(quase.length) + '</span></div>';
+    g += quase.map(function (x) {
+      var nt = num(x.nota) ? x.nota : (num(x.pre_nota) ? x.pre_nota : 0);
+      return '<div><span class="k">' + A.esc(F.par(x.ativo)) + ' ' + A.esc(x.tf) + ' ' + chip(x.lado_d1 === 1 ? ['compra', 'long'] : ['venda', 'short']) + '</span><span class="v">' + (num(x.nota) ? 'nota ' + F.f0(x.nota) : 'parcial ' + F.f0(nt)) + '</span>' +
+        '<div class="dx-bar" aria-hidden="true"><i style="--w:' + F.f0(Math.max(0, Math.min(100, nt))) + '%"></i></div><small>' + A.esc(F.decBR(x.motivo || '')) + '</small></div>';
+    }).join('') || '';
+    $('dx-agora').innerHTML = g;
+    var tb = (d.gatilhos || []).slice(0, 15).map(function (x) {
+      return '<tr><td class="mono">' + A.dia(x.ts) + ' ' + A.esc(String(x.ts || '').slice(11, 16)) + '</td><td class="par"><b>' + A.esc(F.par(x.ativo)) + '</b> <span class="mute">' + A.esc(x.tf) + '</span></td>' +
+        '<td>' + chip(x.direcao === 'LONG' ? ['compra', 'long'] : ['venda', 'short']) + '</td><td class="mono num">' + F.f0(x.conviccao) + '</td>' +
+        '<td>' + chip(DX_ST[x.status] || [A.esc(x.status), 'neutro']) + (x.rejeicao ? ' <span class="mute">' + A.esc(F.decBR(x.rejeicao)) + '</span>' : '') + '</td>' +
+        '<td>' + (x.desfecho ? chip(DX_FIM[x.desfecho] || [A.esc(x.desfecho), 'neutro']) : '<span class="mute">aguardando</span>') + '</td></tr>';
+    }).join('');
+    $('dx-tb').innerHTML = tb || '<tr><td colspan="6" class="mute">nenhum gatilho ainda</td></tr>';
+  }
+
+  async function carregaDx() {
+    var me = S, d = null;
+    if (!me) return;
+    try { d = await A.api('/decisor'); } catch (e) { d = null; }
+    if (S !== me) return;
+    if (!d) { $('dx-st').textContent = 'sem leitura (falta o deploy do decisor?)'; return; }
+    S.dx = d; S.cmp = null; desenhaDx();
+    if (!d.desde || A.CONTA !== 'A') return;
+    var cmp = {};
+    await Promise.all(['B', 'C', 'D'].map(function (c) {
+      return A.apiConta(c, '/decisor?desde=' + encodeURIComponent(d.desde)).then(function (r) { cmp[c] = r.placar; }, function () { cmp[c] = null; });
+    }));
+    if (S !== me) return;
+    S.cmp = cmp; desenhaDx();
+  }
+
   function desenha() {
     var v = S && S.v; if (!v) return;
     var m = v.mercado || {}, l = v.ativos || [], btc = l.find(function (x) { return x.ativo === 'BTC/USDT'; }) || null, tfs = m.timeframes || [];
@@ -172,9 +246,9 @@
     id: 'mercado', titulo: 'Mercado', html: html,
     init: function (root) {
       S = { root: root, v: null, busy: false, timers: [] };
-      root.addEventListener('click', function (ev) { var t = ev.target.closest('button'); if (t && t.id === 'mk-atu') carrega(); });
-      S.timers.push(setInterval(function () { if (!document.hidden) carrega(); }, 300000));
-      carrega();
+      root.addEventListener('click', function (ev) { var t = ev.target.closest('button'); if (t && t.id === 'mk-atu') { carrega(); carregaDx(); } });
+      S.timers.push(setInterval(function () { if (!document.hidden) { carrega(); carregaDx(); } }, 300000));
+      carrega(); carregaDx();
     },
     destroy: function () { if (!S) return; S.timers.forEach(clearInterval); S = null; }
   };
