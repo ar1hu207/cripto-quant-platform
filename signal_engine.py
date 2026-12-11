@@ -25,6 +25,9 @@ from logbot import log
 import mercado
 import alvos
 import dvol
+import execucao
+import exaustao
+import liquidacoes
 import nota
 import tendencia
 import termometro
@@ -669,14 +672,14 @@ def _gravar(con, ts, s, ativo, tf, status, rejeicao):
         atr_rel = None
     con.execute("INSERT INTO sinais(ts,ativo,tf,tipo,direcao,conviccao,motivos,preco,stop_sugerido,"
                 "status,vela_ms,fluxo_comprador,rejeicao,rsi_d1,ret7_d1,atr_rel,parede_4h,dvol_pct,ret1_d1,vol_rel,"
-                "nota,fase_d1,marcas_d1,fg,primaria,funding30,z_sardinha,z_baleia) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "nota,fase_d1,marcas_d1,fg,primaria,funding30,z_sardinha,z_baleia,dx) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (ts, ativo, tf, s["tipo"], s["direcao"], s["conviccao"], s["motivos"],
                  s["preco"], s["stop_sugerido"], status, s.get("vela_ms"),
                  s.get("fluxo_comprador"), rejeicao, s.get("rsi_d1"), s.get("ret7_d1"), atr_rel,
                  s.get("parede_4h"), s.get("dvol_pct"), s.get("ret1_d1"), s.get("vol_rel"),
                  s.get("nota"), s.get("fase_d1"), s.get("marcas_d1"), s.get("fg"), s.get("primaria"),
-                 s.get("funding30"), s.get("z_sardinha"), s.get("z_baleia")))
+                 s.get("funding30"), s.get("z_sardinha"), s.get("z_baleia"), s.get("dx")))
 
 
 def _desfecho(sinal, velas):
@@ -860,11 +863,50 @@ def _varrer():
                     if not _repetido(con, s, a, tf, "novo", ts):
                         _gravar(con, ts, s, a, tf, "novo", None)
                         novos += 1
+    novos += _varrer_exaustao(cfg, ativos, tfs, ts)
     try:
         marcar_desfechos()          # job leve do worker: nunca pode derrubar a varredura
     except Exception as e:
         log(f"marcar_desfechos falhou: {e}", "error")
     return resultados, novos
+
+
+def _varrer_exaustao(cfg, ativos, tfs, ts):
+    """[DX-1] O decisor de exaustão, depois da tendência e com os mesmos gráficos. Só com
+    `dx_ativo` ligado, e nunca na conta que opera em corretora: ali estratégia nova não entra sem
+    passar pela escada do RUNBOOK. Cada moeda tem o seu try: uma falha (rede, diário) custa só
+    aquela moeda, como no laço de cima. O gatilho barrado por cascata é GRAVADO com status
+    `barrado_liq`, que o auto-trader não lê: é o registro de quantas vezes a antimanipulação agiu,
+    e o desfecho de 24 h dele diz se ela acertou."""
+    if not _verdade(cfg.get("dx_ativo")):
+        liquidacoes.parar()
+        return 0
+    if execucao.habilitada():
+        return 0
+    liquidacoes.iniciar(ativos)
+    novos = 0
+    for a in ativos:
+        for tf in tfs:
+            try:
+                s = exaustao.analisa(a, tf)
+            except Exception as e:
+                log(f"[DX-1] decisor falhou {a} {tf}: {type(e).__name__}: {str(e)[:140]}")
+                continue
+            if s is None:
+                continue
+            _anotar_diario(s, a)
+            _anotar_virada(s, a)
+            _anotar_mercado(s, a)
+            status = s.pop("status")
+            with db.conectar() as con:
+                if not _repetido(con, s, a, tf, status, ts):
+                    _gravar(con, ts, s, a, tf, status, s.get("rejeicao"))
+                    novos += status == "novo"
+    return novos
+
+
+def _verdade(v):
+    return str(v) in ("1", "true", "True")
 
 
 def run(once=False, intervalo=60):
