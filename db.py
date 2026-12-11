@@ -200,6 +200,14 @@ CREATE TABLE IF NOT EXISTS fills(
 CREATE TABLE IF NOT EXISTS liquidacoes(
   bloco_ms INTEGER, simbolo TEXT, lado TEXT, usd REAL, n INTEGER,
   PRIMARY KEY(bloco_ms, simbolo, lado));
+
+-- [SC-1] Cada disparo da saida por cascata contra (`cascata.py`), no modo `ativo` (a posicao foi
+-- fechada) ou `sombra` (so a primeira leitura que disparou, sem tocar na posicao). E o registro
+-- que mede a regra depois: o preco do disparo contra onde o stop fixo teria fechado.
+CREATE TABLE IF NOT EXISTS saidas_cascata(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, pos_id INTEGER, ativo TEXT, direcao TEXT,
+  modo TEXT, versao TEXT, preco REAL, r_atual REAL, mov_r REAL, liq_nosso REAL, liq_outro REAL,
+  qvol REAL, oi_pct REAL, motivo TEXT);
 """
 
 # Fonte UNICA da verdade dos parametros do sistema. [P2-16]
@@ -378,6 +386,10 @@ CONFIG_PADRAO = {
     # tendencia segue gravando sinais, para o desfecho de 24 h continuar medindo as duas).
     "dx_ativo": "0",
     "dx_exclusivo": "0",
+    # [SC-1] Saida por cascata contra (`cascata.py`): fecha ANTES do stop a posicao perdedora que
+    # esta sendo varrida por liquidacao do lado dela. off | sombra | ativo. Nasce off nas cinco;
+    # o dono pediu `ativo` na conta A em 11/12. Recusado na conta que opera em corretora.
+    "sc_modo": "off",
     # [LIVE-2] Onde as ordens sao EXECUTADAS. Nasce "papel": o comportamento de sempre, e nada
     # muda ate o dono trocar. "demo" = Binance Demo Trading (ordens de verdade, dinheiro
     # ficticio); "binance" = dinheiro real. Fora do papel o livro (este banco) passa a ser a
