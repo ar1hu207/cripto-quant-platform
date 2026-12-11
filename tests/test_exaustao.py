@@ -170,6 +170,12 @@ def test_interpretar_le_o_lado_da_posicao_liquidada():
     assert liquidacoes.interpretar("lixo") is None
 
 
+def test_o_canal_e_o_de_mercado_da_binance():
+    """No caminho antigo (`/ws`) a Binance aceita a conexão e não manda nada: o coletor ficaria
+    "conectado" e mudo, e o decisor leria liquidação como n/d para sempre."""
+    assert liquidacoes.URL == "wss://fstream.binance.com/market/ws/!forceOrder@arr"
+
+
 def test_soma_por_bloco_e_diz_nao_sei_quando_o_coletor_esta_fora(banco, monkeypatch):
     monkeypatch.setattr(liquidacoes, "_acum", {})
     monkeypatch.setattr(liquidacoes, "_simbolos", {"BTCUSDT"})

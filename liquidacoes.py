@@ -26,7 +26,10 @@ import time
 import db
 from logbot import log
 
-URL = "wss://fstream.binance.com/ws/!forceOrder@arr"
+# A Binance separou os canais de futuros por família: o de mercado (liquidação inclusive) mora em
+# `/market/ws`. No caminho antigo `/ws` a conexão abre e fica MUDA, sem erro nenhum: medido no
+# dl380 em 11/12/2026, 90 s com 0 mensagens em `/ws` (nem `btcusdt@aggTrade`) e 38 em `/market/ws`.
+URL = "wss://fstream.binance.com/market/ws/!forceOrder@arr"
 BLOCO_MS = 5 * 60 * 1000
 RETENCAO_DIAS = 14
 GRAVA_S = 60                     # de quanto em quanto tempo o acumulado vai para o banco
