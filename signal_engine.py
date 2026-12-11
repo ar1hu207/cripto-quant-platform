@@ -884,6 +884,7 @@ def _varrer_exaustao(cfg, ativos, tfs, ts):
     if execucao.habilitada():
         return 0
     liquidacoes.iniciar(ativos)
+    exaustao.pre_carregar(ativos, tfs)
     novos = 0
     for a in ativos:
         for tf in tfs:

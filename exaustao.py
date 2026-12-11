@@ -119,6 +119,28 @@ def klines(ativo, tf, limite=180, agora_ms=None):
     return df
 
 
+PARALELO = 8
+
+
+def pre_carregar(ativos, tfs, agora_ms=None):
+    """Baixa as velas de todos os pares em paralelo, antes do laço do decisor. A varredura roda no
+    mesmo fio do ciclo que marca stop e trailing; baixando uma por vez, a virada da hora (26
+    moedas x 2 gráficos) segurava o ciclo da conta A por mais de um minuto (medido em 11/12: 49 s
+    contra 29 s da B na virada das 12:30, 3 min no primeiro ciclo). Falha de um par não sobe: o
+    laço tenta de novo aquele par e registra a falha dele, como antes."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def um(par):
+        try:
+            klines(par[0], par[1], agora_ms=agora_ms)
+            return True
+        except Exception:
+            return False
+    pares = [(a, tf) for a in ativos for tf in tfs]
+    with ThreadPoolExecutor(PARALELO) as pool:
+        return sum(pool.map(um, pares))
+
+
 def oi_variacao(ativo, minutos, agora_ms=None):
     """Variação % do open interest (em contratos, não em valor: o preço não entra) nos últimos
     `minutos`, de pontos de 5 min. None em falha ou sem pontos."""

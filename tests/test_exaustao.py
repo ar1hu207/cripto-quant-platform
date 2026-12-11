@@ -159,6 +159,22 @@ def test_analisa_monta_o_sinal_no_formato_do_motor(monkeypatch):
     assert "n/d" in s["motivos"]                         # sardinha, OI e liquidação sem dado
 
 
+def test_pre_carregar_baixa_todos_os_pares_em_paralelo_e_engole_a_falha(monkeypatch):
+    vistos = []
+
+    def kl(a, tf, limite=180, agora_ms=None):
+        vistos.append((a, tf))
+        time.sleep(0.2)
+        if a == "X/USDT":
+            raise ConnectionError("fora")
+        return _velas()
+    monkeypatch.setattr(exaustao, "klines", kl)
+    t = time.monotonic()
+    ok = exaustao.pre_carregar(["A/USDT", "B/USDT", "C/USDT", "X/USDT"], ["30m", "1h"])
+    assert ok == 6 and len(vistos) == 8
+    assert time.monotonic() - t < 1.0                 # 8 x 0,2 s em série seriam 1,6 s
+
+
 # ------------------------------------------------------------------ o coletor
 def test_interpretar_le_o_lado_da_posicao_liquidada():
     msg = {"e": "forceOrder", "E": 1000, "o": {"s": "BTCUSDT", "S": "SELL", "q": "0.5", "p": "50000",
@@ -217,6 +233,7 @@ def _varrer(monkeypatch, cfg, sinal=SINAL):
         chamadas.append((a, tf))
         return dict(sinal, ativo=a, tf=tf)
     monkeypatch.setattr(exaustao, "analisa", analisa)
+    monkeypatch.setattr(exaustao, "pre_carregar", lambda ativos, tfs: chamadas.append("pre"))
     signal_engine.scan()
     with db.conectar() as c:
         linhas = [dict(r) for r in c.execute("SELECT tipo,status,rejeicao,dx FROM sinais")]
@@ -230,7 +247,7 @@ def test_desligado_o_decisor_nao_roda_e_o_coletor_para(banco, monkeypatch):
 
 def test_ligado_grava_o_sinal_do_decisor_com_as_pecas(banco, monkeypatch):
     ch, linhas = _varrer(monkeypatch, {"ativos": "SOL/USDT", "timeframes": "30m", "dx_ativo": "1"})
-    assert ch == ["iniciar", ("SOL/USDT", "30m")]
+    assert ch == ["iniciar", "pre", ("SOL/USDT", "30m")]
     assert linhas == [{"tipo": "exaustao", "status": "novo", "rejeicao": None, "dx": '{"rsi": 20}'}]
 
 
