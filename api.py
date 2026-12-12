@@ -1933,6 +1933,150 @@ def radar():
         return v
 
 
+# [MOT-1] A árvore de decisão AO VIVO (aba Motor). LEITURA: nenhuma ordem, tamanho ou filtro lê esta
+# rota. Fora do `/estado` pela franquia de saída (CLAUDE.md §2): o painel pede a cada 30 s, só com a
+# aba aberta. Tudo sai de estado que o processo e o banco JÁ guardam: nenhuma coluna nova, nenhuma
+# requisição de rede. O que hoje não é gravado (os portões de convicção, ADX e fatores, que descartam
+# sem gravar, e os vetos do auto-trader fora do último ciclo) vai em `nao_medido`, para a tela dizer
+# "sem medição" em vez de mostrar zero.
+MOTOR_RECENTES = 60
+MOTOR_DIAS = 7
+MOTOR_CONFIG = (
+    "timeframes", "min_conviccao", "adx_min", "min_fatores", "exigir_fluxo", "reversao_ativa",
+    "adx_max_rev", "dx_ativo", "dx_exclusivo", "auto_trade", "auto_conviccao_min",
+    "auto_freshness_min", "auto_cooldown_min", "auto_max_posicoes", "exposicao_max",
+    "auto_nota_modo", "tendencia_filtro", "risco_por_trade", "auto_lev_modo", "alavancagem_padrao",
+    "auto_lev_max", "auto_max_valor_frac", "risco_aberto_max", "limite_perda_dia", "exec_modo",
+    "exec_maker_off", "exec_ordem_ttl_s", "taxa_por_lado", "taxa_maker", "tp_ativo", "tp_min_r",
+    "tp_max_r", "tp_forca_min", "tp_resto_livre", "trailing_ativo", "trailing_arma_r",
+    "trailing_dist_r", "sc_modo", "auto_rajada_max", "auto_esticado_modo", "auto_dvol_corte",
+    "auto_agitacao_corte", "corretora")
+# Do último ciclo do auto-trader, só o que diz ONDE cada sinal parou (sem os detalhes das entradas).
+MOTOR_AUTO = ("ativo", "motivo", "ordem", "ts", "contra_tendencia", "rajada", "esticado", "dvol",
+              "rejeitados", "agitacao", "caps_geometria", "caps_tamanho")
+
+
+def _motor_etapa(s, conv_bot, so_dx):
+    """Onde o sinal parou, num vocabulário fixo que a tela traduz em nó da árvore.
+
+    `expirado` tem três causas e só duas são deduzíveis do próprio sinal (convicção abaixo do corte
+    do bot, fluxo não verificado, tendência numa conta em que só o DX-1 opera). A terceira — havia
+    vaga, d1, tamanho ou teto contra — não é gravada hoje: sai `nao_escolhido`, e não um palpite."""
+    st = s["status"]
+    if st == "rejeitado_fluxo":
+        return "fluxo"
+    if st == exaustao.BARRADO:
+        return "cascata"
+    if st == "novo":
+        return "fila"
+    if st == "pulado":
+        return "outro_do_ativo"
+    if st == "confirmado":
+        if s.get("trade_motivo"):
+            return "saiu"
+        if s.get("pos_status") == "aberta":
+            return "posicao"
+        o = s.get("ordem_status")
+        if o == "pendente":
+            return "ordem"
+        if o in ("expirada", "cancelada"):
+            return "ordem_" + o
+        return "entrou"
+    if st == "expirado":
+        if so_dx and s.get("tipo") != exaustao.TIPO:
+            return "so_dx"
+        if (s.get("conviccao") or 0) < conv_bot:
+            return "abaixo_do_bot"
+        if not autotrader._fluxo_checado(s):
+            return "fluxo_nd"
+        return "nao_escolhido"
+    return st or "?"
+
+
+@app.get("/motor")
+def motor(horas: int = Query(24, ge=1, le=168)):
+    """[MOT-1] O estado vivo da árvore de decisão, para a aba Motor.
+
+    `config`: os parâmetros que a árvore mostra, lidos da conta (não do código). `saude`: o ciclo e
+    a última varredura. `auto`: o último ciclo do auto-trader (por que não abriu, quem vetou).
+    `agora`: posições, ordens, vagas e trava. `funil`: sinais gravados nas últimas `horas`, por tipo
+    e status. `recentes`: os últimos sinais com a `etapa` onde pararam e, se viraram trade, como
+    saíram. `desfecho`: o hipotético de 24 h (1R simétrico) de quem passou contra quem o portão de
+    fluxo e o de cascata barraram, nos últimos MOTOR_DIAS. `saidas`: trades fechados no mesmo
+    período, por motivo, com o R sobre o risco da abertura."""
+    cfg = db.get_config()
+    conv_bot = float(cfg.get("auto_conviccao_min", cfg.get("min_conviccao", 55)) or 0)
+    so_dx = autotrader._verdade(cfg.get("dx_exclusivo", "0"))
+    agora = pd.Timestamp.now()
+    corte = str(agora - pd.Timedelta(hours=horas))
+    corte_d = str(agora - pd.Timedelta(days=MOTOR_DIAS))
+    with db.conectar() as con:
+        funil = {}
+        for x in con.execute("SELECT IFNULL(tipo,'?') AS tipo, status, COUNT(*) AS n FROM sinais "
+                             "WHERE ts >= ? GROUP BY tipo, status", (corte,)):
+            funil.setdefault(x["tipo"], {})[x["status"]] = x["n"]
+        rec = [dict(x) for x in con.execute(
+            "SELECT s.id,s.ts,s.ativo,s.tf,s.tipo,s.direcao,s.conviccao,s.nota,s.status,s.rejeicao,"
+            "s.motivos,s.desfecho,s.fluxo_comprador,"
+            "(SELECT t.motivo_saida FROM trades t WHERE t.sinal_id=s.id ORDER BY t.id DESC LIMIT 1) AS trade_motivo,"
+            "(SELECT SUM(t.pnl_reais) FROM trades t WHERE t.sinal_id=s.id) AS trade_pnl,"
+            "(SELECT MAX(t.risco_abertura) FROM trades t WHERE t.sinal_id=s.id) AS trade_risco,"
+            "(SELECT p.status FROM posicoes p WHERE p.sinal_id=s.id ORDER BY p.id DESC LIMIT 1) AS pos_status,"
+            "(SELECT o.status FROM ordens o WHERE o.sinal_id=s.id ORDER BY o.id DESC LIMIT 1) AS ordem_status "
+            "FROM sinais s WHERE s.ts >= ? ORDER BY s.id DESC LIMIT ?", (corte, MOTOR_RECENTES))]
+        desf = {}
+        for x in con.execute(
+                "SELECT IFNULL(tipo,'?') AS tipo, CASE WHEN status IN (?, ?) THEN 'barrado' ELSE "
+                "'passou' END AS g, desfecho, COUNT(*) AS n FROM sinais WHERE desfecho IS NOT NULL "
+                "AND ts >= ? GROUP BY tipo, g, desfecho",
+                ("rejeitado_fluxo", exaustao.BARRADO, corte_d)):
+            desf.setdefault(x["tipo"], {}).setdefault(x["g"], {})[x["desfecho"]] = x["n"]
+        saidas = {}
+        for x in con.execute("SELECT IFNULL(motivo_saida,'?') AS m, pnl_reais, risco_abertura FROM trades "
+                             "WHERE fechado_em >= ?", (corte_d,)):
+            g = saidas.setdefault(x["m"], {"motivo": x["m"], "n": 0, "ganhos": 0, "pnl": 0.0, "_r": []})
+            pnl = float(x["pnl_reais"] or 0)
+            g["n"] += 1
+            g["ganhos"] += pnl > 0
+            g["pnl"] += pnl
+            if x["risco_abertura"] and float(x["risco_abertura"]) > 0:
+                g["_r"].append(pnl / float(x["risco_abertura"]))
+        n_pos = con.execute("SELECT COUNT(*) FROM posicoes WHERE status='aberta'").fetchone()[0]
+        n_ord = con.execute("SELECT COUNT(*) FROM ordens WHERE status='pendente'").fetchone()[0]
+    for s in rec:
+        s["etapa"] = _motor_etapa(s, conv_bot, so_dx)
+        risco = s.pop("trade_risco", None)
+        s["trade_r"] = (round(float(s["trade_pnl"] or 0) / float(risco), 2)
+                        if s.get("trade_motivo") and risco and float(risco) > 0 else None)
+        s["fluxo_nd"] = not autotrader._fluxo_checado(s)
+        s.pop("motivos", None)
+    for g in saidas.values():
+        rs = g.pop("_r")
+        g["pnl"] = round(g["pnl"], 2)
+        g["r_medio"] = round(sum(rs) / len(rs), 3) if rs else None
+    try:
+        trava = bool(simulador.guarda_risco().get("trava_dia"))
+    except Exception:
+        trava = None
+    a = _auto["v"] or {}
+    vagas = int(float(cfg.get("auto_max_posicoes", 5) or 0))
+    return {
+        "gerado": str(agora), "janela_h": horas, "dias": MOTOR_DIAS,
+        "config": {k: cfg[k] for k in MOTOR_CONFIG if k in cfg},
+        "n_ativos": len([x for x in str(cfg.get("ativos", "")).split(",") if x.strip()]),
+        "saude": {"worker_on": _worker_on["v"], "ultimo_ciclo": _health.get("ultimo_ciclo"),
+                  "erros": _health.get("erros"), "intervalo_scan_s": INTERVALO_SCAN,
+                  "scan": {k: signal_engine.ultimo_scan.get(k) for k in
+                           ("ts", "total", "ok", "falhas", "fluxo_indisponivel")}},
+        "auto": {k: a[k] for k in MOTOR_AUTO if k in a},
+        "agora": {"posicoes": n_pos, "ordens": n_ord, "vagas": vagas,
+                  "livres": max(0, vagas - n_pos - n_ord), "trava_dia": trava},
+        "funil": funil, "recentes": rec, "desfecho": desf,
+        "saidas": sorted(saidas.values(), key=lambda g: -g["n"]),
+        "nao_medido": ["g_conv", "g_adx", "g_fat", "g_rep", "a_vaga", "a_d1", "a_tam", "a_teto"],
+    }
+
+
 # [MKT-1] Leitura de mercado. Fora do `/estado` pelo mesmo motivo do radar: é o payload do poll de
 # 3 s, e esta tela muda em minutos. A resposta é reusada por MERCADO_TTL_S; o que é diário vive no
 # cache do `tendencia`/`termometro` e não vai à rede de novo no mesmo dia UTC.
