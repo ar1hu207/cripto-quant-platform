@@ -212,6 +212,8 @@
     (e.posicoes || []).filter(function (p) { return p.ativo === S.ativo; }).forEach(function (p) {
       add({ price: p.entrada, color: p.direcao === 'LONG' ? T.pos : T.neg, lineWidth: 2, lineStyle: 0, title: p.direcao + ' entrada' });
       if (p.stop) add({ price: p.stop, color: T.neg, lineStyle: 2, title: 'stop' });
+      var al = A.alvos(p, e);
+      (al ? al.itens : []).forEach(function (x) { if (!x.feito) add({ price: x.preco, color: T.pos, lineStyle: 2, title: 'TP' + x.n + ' ' + F.money(x.lucro) }); });
     });
     (e.ordens || []).filter(function (o) { return o.ativo === S.ativo; }).forEach(function (o) { add({ price: o.preco_limite, color: T.acc, lineStyle: 1, title: 'ordem ' + o.direcao }); });
     var s = S.sinalSel && (e.pendentes || []).find(function (x) { return x.id === S.sinalSel; });
@@ -307,7 +309,7 @@
       var roe = p.valor_reais ? p.pnl / p.valor_reais * 100 : 0, sd = S.saidas[p.id];
       return '<div class="ps-item' + (p.ativo === S.ativo ? ' is-on' : '') + '"><div class="ps-top"><button type="button" class="mono strong" data-par="' + A.esc(p.ativo) + '" style="background:none;border:0;color:inherit;padding:0;cursor:pointer;font:inherit">' + A.esc(F.par(p.ativo)) + '</button><span class="chip ' + (p.direcao === 'LONG' ? 'long' : 'short') + '">' + A.esc(p.direcao) + '</span><span class="amt ' + F.cls(p.pnl) + '">' + F.money(p.pnl) + '</span></div>' +
         '<div class="ps-meta"><span>' + A.esc(p.alavancagem) + 'x · ' + A.idade(p.aberto_em) + '</span><span class="' + F.cls(roe) + '">' + F.pct(roe) + ' ROE</span><span>entrada ' + F.px(p.entrada) + '</span><span>stop <span class="neg">' + F.px(p.stop) + '</span></span><span>margem ' + F.brl(p.valor_reais) + '</span></div>' +
-        (sd && sd.acao ? '<div class="ps-saida">' + A.esc(sd.acao) + '</div>' : '') +
+        A.alvosHtml(p, e) + (sd && sd.acao ? '<div class="ps-saida">' + A.esc(sd.acao) + '</div>' : '') +
         '<div class="sg-act"><button type="button" class="btn danger sm" data-fechar="' + A.esc(p.id) + '">Fechar a mercado</button></div></div>';
     }).join('') : '<div class="empty">Nenhuma posição aberta.</div>';
   }

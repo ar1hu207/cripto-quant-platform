@@ -101,6 +101,8 @@
   '.v-painel .sig-why{font-size:12.5px;color:var(--txt2);margin-top:8px}' +
   '.v-painel .sig-act{display:flex;gap:8px;margin-top:10px}' +
   '.v-painel .saida td{white-space:normal;font-size:11.5px;color:var(--warn);padding-top:0}' +
+  /* a tabela rola de lado em tela média: sem este limite a linha dos alvos usava a largura dela e o total saía da vista */
+  '.v-painel #pn-pos .tablewrap{container-type:inline-size} .v-painel #pn-pos .tablewrap .alvos{max-width:calc(100cqw - 16px)}' +
   '.v-painel .ord{display:grid;gap:10px}' +
   '.v-painel .ord-item{display:grid;gap:7px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}' +
   '.v-painel .ord-top{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12.5px}' +
@@ -490,7 +492,7 @@
           '<span class="pc-pnl ' + F.cls(p.pnl) + '">' + F.money(p.pnl) + '<small>' + F.pct(roe, 1) + ' ROE</small></span></div>' +
           '<dl class="pc-kv"><div><dt>entrada</dt><dd>' + F.px(p.entrada) + '</dd></div><div><dt>atual</dt><dd>' + F.px(p.preco_atual) + '</dd></div><div><dt>stop' + (mov ? ' · trailing' : '') + '</dt><dd class="neg">' + F.px(p.stop) + '</dd></div>' +
           '<div><dt>margem</dt><dd>' + F.brl(p.valor_reais) + '</dd></div><div><dt>idade</dt><dd>' + A.idade(p.aberto_em) + '</dd></div><div><dt>evolução</dt><dd>' + A.spark(S.pnlHist[p.id]) + '</dd></div></dl>' +
-          (sd && sd.acao ? '<div class="pc-saida">' + A.esc(sd.acao) + '</div>' : '') +
+          A.alvosHtml(p, e) + (sd && sd.acao ? '<div class="pc-saida">' + A.esc(sd.acao) + '</div>' : '') +
           '<button type="button" class="btn danger sm" data-fechar="' + A.esc(p.id) + '">Fechar a mercado</button></div>';
       }).join('') + '</div>';
       return;
@@ -504,6 +506,7 @@
           '<td class="mono num ' + F.cls(p.pnl) + '">' + F.money(p.pnl) + ' · ' + F.pct(roe, 1) + '</td>' +
           '<td class="mono num">' + F.px(p.stop) + (mov ? '<span class="sub">movido pelo trailing</span>' : '') + '</td><td class="mono">' + A.idade(p.aberto_em) + '</td>' +
           '<td>' + A.spark(S.pnlHist[p.id]) + '</td><td><button type="button" class="btn danger sm" data-fechar="' + A.esc(p.id) + '">Fechar</button></td></tr>' +
+          (p.tps ? '<tr class="saida"><td colspan="10">' + A.alvosHtml(p, e) + '</td></tr>' : '') +
           (sd && sd.acao ? '<tr class="saida"><td colspan="10">' + A.esc(sd.acao) + '</td></tr>' : '');
       }).join('') + '</tbody></table></div>';
   }

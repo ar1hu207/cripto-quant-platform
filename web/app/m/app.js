@@ -273,7 +273,7 @@
     var mov = p.stop_abertura != null && Math.abs(p.stop - p.stop_abertura) > 1e-12;
     return '<a class="m-pos" href="#pos/' + esc(p.id) + '"><div><div class="top"><b>' + esc(F.par(p.ativo)) + '</b>' + chipLado(p.direcao, p.alavancagem + 'x') + '</div>' +
       '<div class="meta">' + F.px(p.preco_atual) + ' · stop ' + F.px(p.stop) + (mov ? ' (trailing)' : '') + ' · ' + A.idade(p.aberto_em) + '</div>' + A.spark(M.pnlHist[p.id]) + '</div>' +
-      '<div class="pnl ' + F.cls(p.pnl) + '">' + F.money(p.pnl) + '<small>' + F.pct(roe, 1) + ' ROE</small></div>' +
+      '<div class="pnl ' + F.cls(p.pnl) + '">' + F.money(p.pnl) + '<small>' + F.pct(roe, 1) + ' ROE</small></div>' + A.alvosHtml(p) +
       (sd && sd.nivel === 'risco' ? '<div class="aviso-s">' + esc(F.decBR(sd.acao)) + '</div>' : '') + '</a>';
   }
   function sigItem(s, e) {
@@ -458,7 +458,7 @@
       var dStop = p.preco_atual ? (p.stop - p.preco_atual) / p.preco_atual * 100 : 0, rAgora = p.risco_abertura ? p.pnl / p.risco_abertura : null;
       var taxaE = p.taxa_entrada != null ? (Math.abs(p.taxa_entrada - (parseFloat(cfg.taxa_maker) || -1)) < 1e-12 ? 'maker ' : 'taker ') + F.fix(p.taxa_entrada * 100, 3) + '%' : 'taker ' + F.fix((parseFloat(cfg.taxa_por_lado) || 0) * 100, 3) + '% (a mercado)';
       $('ps-t').textContent = F.par(p.ativo);
-      var tps = null; try { tps = p.tps ? JSON.parse(p.tps) : null; } catch (x) { tps = null; }
+      var al = A.alvos(p, e);
       /* a classe vai DENTRO da que o A.spark já escreve: atributo duplicado o navegador descarta, e sem "spark" o path perde cor e vira um polígono preto */
       var spark = A.spark(M.pnlHist[p.id]).replace('<svg class="spark ', '<svg preserveAspectRatio="none" class="spark spark-g ').replace(/<circle[^>]*\/>/, '');
       $('ps-corpo').innerHTML =
@@ -473,9 +473,10 @@
         row('Taxa de entrada', taxaE) +
         row('Convicção na entrada', p.conviccao != null ? F.f0(p.conviccao) : '—') +
         row('Aberta em', A.ddmm(p.aberto_em) + ' ' + A.hhmm(p.aberto_em)) + '</section>' +
-        (tps && (tps.niveis || []).length ? '<section class="m-card" style="gap:0;padding:4px 14px"><h5 style="padding:10px 0 2px">Alvos por estrutura</h5>' + tps.niveis.map(function (t, i) {
-          return row('TP' + (i + 1) + '<small>' + esc(t.fonte || '') + '</small>', F.px(t.preco) + ' · ' + F.f1(t.r) + 'R' + (t.feito ? ' · <span class="pos">feito</span>' : ''));
-        }).join('') + '</section>' : '');
+        (al ? '<section class="m-card" style="gap:0;padding:4px 14px"><h5 style="padding:10px 0 2px">Alvos · quanto cada um tira</h5>' + al.itens.map(function (o) {
+          return row('TP' + o.n + ' · ' + F.px(o.preco) + '<small>' + (o.pulado ? 'menor que um lote, segue no trailing' : (o.feito ? 'vendeu ' : 'vende ') + F.f0(o.pct) + '%') + ' · ' + F.f1(o.r) + 'R' + (o.fonte === 'estrutura' ? ' · estrutura' : '') + '</small>',
+            o.pulado ? '—' : '<b class="' + F.cls(o.lucro) + '">' + F.money(o.lucro) + '</b>' + (o.feito ? ' · feito' : ''));
+        }).join('') + row((al.semAlvo ? 'Soma dos alvos' : 'Se bater todos') + '<small>' + (al.semAlvo ? F.f0(al.semAlvo) + '% segue sem alvo, no trailing · ' : '') + 'já com taxa, sem funding</small>', '<b class="' + F.cls(al.total) + '">' + F.money(al.total) + '</b>') + '</section>' : '');
     }
   };
   function row(k, v) { return '<div class="m-row"><span class="k">' + k + '</span><span class="v">' + v + '</span></div>'; }
