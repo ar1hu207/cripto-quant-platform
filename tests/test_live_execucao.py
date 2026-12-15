@@ -1453,14 +1453,71 @@ def test_funding_das_abertas_nao_desce_a_banca_nem_entra_duas_vezes(conta):
     assert _banca() == pytest.approx(conta.carteira)
 
 
-def test_alvos_pulados_seguem_no_trailing_e_nao_vao_para_o_ultimo(conta):
+def _qtds_dos_alvos(conta):
+    return [(o["gatilho"], o["qty"])
+            for o in sorted(conta.abertas("TAKE_PROFIT_MARKET"), key=lambda o: o["gatilho"])]
+
+
+# a 40.000 por BTC, 0,001 (um lote) já passa do nocional mínimo, como na conta de US$200
+TRES_ALVOS = [(44000.0, 2.0, 0.34), (46000.0, 3.0, 0.33), (48000.0, 4.0, 0.33)]
+
+
+def _abrir_em_lotes(conta, qty):
+    conta.preco["BTC/USDT"] = 40000.0
+    pid, _ = _abrir(conta, valor=qty * 4000.0, lev=10, preco=40000.0, stop=38000.0)
+    assert _pos(pid)["qty"] == pytest.approx(qty)
+    return pid
+
+
+def test_tp4_fatia_de_alvo_pulado_sai_no_ultimo_e_nada_fica_no_trailing(conta):
     pid, _ = _abrir(conta, valor=5.0, lev=1, preco=100.0)         # qty 0,05
     _com_plano(pid, [(110.0, 2.0, 0.004), (115.0, 3.0, 0.004), (120.0, 4.0, 0.992)])
     simulador.atualizar()
-    tps = conta.abertas("TAKE_PROFIT_MARKET")
-    assert [(o["gatilho"], o["qty"]) for o in tps] == [(120.0, 0.049)]
+    assert _qtds_dos_alvos(conta) == [(120.0, 0.05)]
     plano = json.loads(_pos(pid)["tps"])
     assert plano["niveis"][0]["pulado"] and plano["niveis"][1]["pulado"]
+
+
+@pytest.mark.parametrize("qty, esperado", [
+    (0.001, [(48000.0, 0.001)]),
+    (0.002, [(46000.0, 0.001), (48000.0, 0.001)]),                    # antes: nenhum alvo na corretora
+    (0.003, [(44000.0, 0.001), (46000.0, 0.001), (48000.0, 0.001)]),    # antes: TP2 pulado, 0,001 sem alvo
+    (0.004, [(44000.0, 0.001), (46000.0, 0.001), (48000.0, 0.002)]),
+    (0.007, [(44000.0, 0.002), (46000.0, 0.002), (48000.0, 0.003)]),
+])
+def test_tp4_os_tres_alvos_somam_a_posicao_inteira_em_poucos_lotes(conta, qty, esperado):
+    pid = _abrir_em_lotes(conta, qty)
+    _com_plano(pid, TRES_ALVOS)
+    simulador.atualizar()
+    assert _qtds_dos_alvos(conta) == esperado
+    assert sum(q for _, q in esperado) == pytest.approx(qty)
+
+
+def test_tp4_retomar_no_meio_do_plano_nao_esquece_a_fatia_pulada(conta):
+    """O TP2 falha na rede depois de o TP1 ter sido pulado e gravado: o ciclo seguinte recomeça
+    no TP2 e ele ainda tem de levar a fatia do TP1."""
+    pid = _abrir_em_lotes(conta, 0.002)
+    _com_plano(pid, TRES_ALVOS)
+    plano = json.loads(_pos(pid)["tps"])
+    plano["niveis"][0].update(feito=True, pulado=True)
+    with db.conectar() as c:
+        c.execute("UPDATE posicoes SET tps=? WHERE id=?", (json.dumps(plano), pid))
+    simulador.atualizar()
+    assert _qtds_dos_alvos(conta) == [(46000.0, 0.001), (48000.0, 0.001)]
+
+
+def test_tp4_o_terceiro_alvo_fecha_a_posicao_e_nao_deixa_ordem(conta):
+    pid = _abrir_em_lotes(conta, 0.003)
+    _com_plano(pid, TRES_ALVOS)
+    simulador.atualizar()
+    for gatilho in (44000.0, 46000.0, 48000.0):
+        o = next(x for x in conta.abertas("TAKE_PROFIT_MARKET") if x["gatilho"] == gatilho)
+        conta.disparar(o["id"], gatilho)
+        execucao.reconciliar()
+    assert [t["motivo_saida"] for t in _trades()] == ["tp1", "tp2", "tp3"]
+    assert _pos(pid)["status"] == "fechada"
+    execucao.reconciliar()
+    assert not conta.abertas()
 
 
 def test_zero_a_zero_arma_pelo_preco_quando_o_tp1_foi_pulado(conta):
