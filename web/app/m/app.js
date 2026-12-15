@@ -474,7 +474,7 @@
         row('Convicção na entrada', p.conviccao != null ? F.f0(p.conviccao) : '—') +
         row('Aberta em', A.ddmm(p.aberto_em) + ' ' + A.hhmm(p.aberto_em)) + '</section>' +
         (al ? '<section class="m-card" style="gap:0;padding:4px 14px"><h5 style="padding:10px 0 2px">Alvos · quanto cada um tira</h5>' + al.itens.map(function (o) {
-          return row('TP' + o.n + ' · ' + F.px(o.preco) + '<small>' + (o.pulado ? 'menor que um lote, segue no trailing' : (o.feito ? 'vendeu ' : 'vende ') + F.f0(o.pct) + '%') + ' · ' + F.f1(o.r) + 'R' + (o.fonte === 'estrutura' ? ' · estrutura' : '') + '</small>',
+          return row('TP' + o.n + ' · ' + F.px(o.preco) + '<small>' + (o.pulado ? 'menor que um lote, sem ordem própria' : (o.feito ? 'vendeu ' : 'vende ') + F.f0(o.pct) + '%') + ' · ' + F.f1(o.r) + 'R' + (o.fonte === 'estrutura' ? ' · estrutura' : '') + '</small>',
             o.pulado ? '—' : '<b class="' + F.cls(o.lucro) + '">' + F.money(o.lucro) + '</b>' + (o.feito ? ' · feito' : ''));
         }).join('') + row((al.semAlvo ? 'Soma dos alvos' : 'Se bater todos') + '<small>' + (al.semAlvo ? F.f0(al.semAlvo) + '% segue sem alvo, no trailing · ' : '') + 'já com taxa, sem funding</small>', '<b class="' + F.cls(al.total) + '">' + F.money(al.total) + '</b>') + '</section>' : '');
     }

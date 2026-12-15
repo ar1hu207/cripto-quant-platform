@@ -127,6 +127,18 @@ def test_alvo_pulado_por_lote_nao_promete_dinheiro():
     assert a["total"] == pytest.approx(a["itens"][1]["lucro"] + a["itens"][2]["lucro"])
 
 
+def test_fatia_repassada_pelo_lote_conta_no_alvo_que_a_levou():
+    """[TP-4] BTC em 0,002: o TP1 nao cabe num lote e a fatia dele sai no TP2. O percentual e o
+    dinheiro vem da quantidade da ordem, nao da fracao do plano (33%)."""
+    p = _papel(ativo="BTC/USDT", direcao="SHORT", entrada=47000.0, alavancagem=10.0, valor_reais=9.4,
+               qty=0.002, qty_inicial=0.002)
+    for t, px, q in zip(p["plano"]["niveis"], (45500.0, 44000.0, 42500.0), (None, 0.001, 0.001)):
+        t.update(preco=px, **({"qty": q} if q else {"feito": True, "pulado": True}))
+    a = _alvos(p)["a"]
+    assert [round(o["pct"]) for o in a["itens"][1:]] == [50, 50] and a["semAlvo"] == 0
+    assert a["itens"][1]["lucro"] == pytest.approx(_do_bot(p, 4.7, 44000.0), abs=1e-6)
+
+
 def test_a_conta_mora_so_no_comum_e_as_duas_casas_a_usam():
     for partes in (("m", "app.js"), ("views", "painel.js"), ("views", "operar.js")):
         js = _ler(WEB, "app", *partes)
