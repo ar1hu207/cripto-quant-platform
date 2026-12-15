@@ -742,7 +742,7 @@ cancelado. `FINISHED` só é "executada" com `actualQty` > 0. O funding vem em j
 stop quando ele anda `corretora_trailing_passo_r` (0,1R). Com `noite_ativo`, entre `noite_inicio`
 e `noite_fim` a conta não abre e o trailing vira a ordem nativa da Binance, em % e não em R; de
 manhã o stop fixo sobe pelo pico da noite e o nativo é cancelado. Preenchimento parcial de
-post-only cancela o resto. Alvo menor que um lote fica sem ordem e essa parte segue no trailing.
+post-only cancela o resto. Alvo menor que um lote fica sem ordem e a fatia passa para o alvo seguinte; o último leva tudo o que sobrar ([TP-4]). No resto livre, ela segue no trailing.
 Os alvos são colocados no primeiro ciclo depois do fill, não junto com a entrada. Taxa cobrada
 em BNB entra no P&L estimada pela config (o original fica em `fills`). A conta opera em
 One-way, uma posição por ativo. O alvo que o preço já passou é realizado a mercado uma vez só:
