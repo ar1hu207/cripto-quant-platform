@@ -802,10 +802,14 @@ def _stop_desejado(pos, preco, trail, tp, plano, passo_r):
 
 def _colocar_tps(c, pos, plano):
     """Põe na corretora os alvos do plano que ainda não têm ordem. Fração do tamanho ORIGINAL,
-    como no papel; o último leva o que sobrar, salvo no plano de resto livre.
+    como no papel; o último leva TUDO o que sobrar, salvo no plano de resto livre.
 
-    O alvo cujo tamanho não chega a um lote fica sem ordem (`pulado`) e essa parte segue no
-    trailing. O alvo que o preço já passou (`-2021`) realiza a mercado, como no papel."""
+    [TP-4] O que o lote corta de um alvo vai para o alvo seguinte. O alvo que não chega a um
+    lote fica sem ordem (`pulado`) e a fatia inteira dele segue o mesmo caminho: com BTC em
+    0,002 saem 0 / 0,001 / 0,001, e em 0,003 saem 0,001 em cada um. No resto livre não há alvo
+    seguinte com direito ao resto: lá a fatia continua no trailing, como antes.
+
+    O alvo que o preço já passou (`-2021`) realiza a mercado, como no papel."""
     niveis = plano.get("niveis") or []
     q0 = float(pos.get("qty_inicial") or pos["qty"])
     mudou = False
@@ -816,21 +820,29 @@ def _colocar_tps(c, pos, plano):
                 continue
             ultimo = i == len(niveis) - 1
             livre = max(float(pos["qty"]) - comprometido, 0.0)
-            if ultimo and not plano.get("resto_livre"):
-                # O último leva o que sobrar, MENOS a fração dos alvos pulados: essa parte segue
-                # no trailing, como diz o log do pulo. Sem o desconto, com BTC em US$200 (0,002) o
-                # TP1 e o TP2 eram pulados e o TP3, o mais longe, fechava a posição INTEIRA
-                # (revisão de 26/11).
-                pulada = sum(float(x.get("frac") or 0) * q0 for x in niveis if x.get("pulado"))
-                alvo_q = max(livre - pulada, 0.0)
-            else:
+            if plano.get("resto_livre"):
                 alvo_q = min(t["frac"] * q0, livre)
+            elif ultimo:
+                # [TP-4] Ordem do dono em 15/12: no último alvo sai 100%. Antes a fatia dos
+                # pulados era descontada daqui (revisão de 26/11) para o TP3 não fechar sozinho a
+                # posição inteira; o efeito em BTC 0,002 era os TRÊS alvos pulados e nenhum TP na
+                # corretora. Quem resolve aquela queixa agora é o repasse abaixo: a fatia sai no
+                # primeiro alvo em que couber um lote.
+                alvo_q = livre
+            else:
+                # Lido do PLANO, não de uma variável do laço: se o processo cair entre um alvo e
+                # outro, o ciclo seguinte recomeça no meio e ainda sabe o que foi cortado antes.
+                sobra = sum(float(x.get("frac") or 0) * q0 - float(x.get("qty") or 0)
+                            for x in niveis[:i] if x.get("pulado") or x.get("qty"))
+                alvo_q = min(t["frac"] * q0 + sobra, livre)
             try:
                 q, _ = c.arredondar(pos["ativo"], alvo_q, reduz=True)
             except C.AbaixoDoMinimo:
                 t.update(feito=True, pulado=True)
                 mudou = True
-                log(f"#{pos['id']} {pos['ativo']}: TP{i + 1} menor que um lote; segue no trailing")
+                destino = ("segue no trailing" if ultimo or plano.get("resto_livre")
+                           else "a fatia passa para o próximo alvo")
+                log(f"#{pos['id']} {pos['ativo']}: TP{i + 1} menor que um lote; {destino}")
                 continue
             # id novo a cada tentativa (`_seq`): o nível do alvo fica no plano, não no id
             coid = _coid("t", pos["id"], _seq(pos))
