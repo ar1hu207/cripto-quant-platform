@@ -92,6 +92,7 @@
           '<button type="button" data-ind="ema" aria-pressed="true" style="--c:var(--accent)"><i></i>EMA 20 · 50</button>' +
           '<button type="button" data-ind="bb" aria-pressed="false" style="--c:var(--txt2)"><i></i>Bollinger</button>' +
           '<button type="button" data-ind="don" aria-pressed="false" style="--c:var(--info)"><i></i>Donchian 20</button>' +
+          '<button type="button" data-ind="pos" aria-pressed="true" style="--c:var(--pos)"><i></i>Posição</button>' +
           '<button type="button" data-ind="liq" aria-pressed="true" style="--c:var(--warn)"><i></i>Liquidez</button>' +
           '<button type="button" disabled title="o /candles não traz volume"><i></i>Volume · sem dado</button></div></div>' +
         '<div class="chart" id="op-chart"><div class="chart-msg" id="op-chart-msg">carregando o gráfico…</div></div>' +
@@ -152,6 +153,7 @@
       timeScale: { timeVisible: true, borderColor: T.line, tickMarkFormatter: L.tick }, rightPriceScale: { borderColor: T.line }, crosshair: { mode: 1 }
     });
     S.velas = S.chart.addCandlestickSeries({ upColor: T.pos, downColor: T.neg, borderVisible: false, wickUpColor: T.pos, wickDownColor: T.neg });
+    S.pos = A.posNoGrafico(S.chart, S.velas);
     var ln = function (c, w, st) { return S.chart.addLineSeries({ color: c, lineWidth: w, lineStyle: st || 0, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }); };
     S.ser = { ema20: ln(T.acc, 2), ema50: ln(T.warn, 2), bbU: ln(T.txt2, 1), bbM: ln(T.txt2, 1, 2), bbL: ln(T.txt2, 1), donU: ln(T.info, 1, 1), donL: ln(T.info, 1, 1) };
     S.ro = new ResizeObserver(function () { if (S && S.chart && el.clientWidth) S.chart.applyOptions({ width: el.clientWidth, height: el.clientHeight }); });
@@ -186,8 +188,9 @@
       if (S.c.length) { var pr = S.prec = F.pxCasas(S.c[S.c.length - 1].close); S.velas.applyOptions({ priceFormat: { type: 'price', precision: pr, minMove: Math.pow(10, -pr) } }); }
       S.velas.setData(S.c); S.velasEm = Date.now();
       msg.hidden = !!S.c.length; if (!S.c.length) msg.textContent = 'sem velas para ' + F.par(ativo) + ' em ' + tf;
-      if (S.refit) { S.chart.timeScale().fitContent(); S.velas.priceScale().applyOptions({ autoScale: true }); S.refit = false; }
-      cabecalho(); indicadores(); marcadores(); linhas();
+      linhas();                                              /* antes do encaixe, que precisa saber se há posição */
+      if (S.refit) { S.pos.encaixa(); S.velas.priceScale().applyOptions({ autoScale: true }); S.refit = false; }
+      cabecalho(); indicadores(); marcadores();
     } catch (err) { if (S && meu === S.seqVelas) { msg.hidden = false; msg.textContent = 'não consegui ler o /candles (' + A.erroTxt(err) + ')'; } }
   }
   async function indicadores() {
@@ -209,18 +212,15 @@
     if (!S || !S.velas) return;
     S.plines.forEach(function (l) { try { S.velas.removePriceLine(l); } catch (e) {} }); S.plines = [];
     var e = S.estado || {}, T = tema(), add = function (o) { S.plines.push(S.velas.createPriceLine(Object.assign({ lineWidth: 1, axisLabelVisible: true }, o))); };
-    (e.posicoes || []).filter(function (p) { return p.ativo === S.ativo; }).forEach(function (p) {
-      add({ price: p.entrada, color: p.direcao === 'LONG' ? T.pos : T.neg, lineWidth: 2, lineStyle: 0, title: p.direcao + ' entrada' });
-      if (p.stop) add({ price: p.stop, color: T.neg, lineStyle: 2, title: 'stop' });
-      var al = A.alvos(p, e);
-      (al ? al.itens : []).forEach(function (x) { if (!x.feito) add({ price: x.preco, color: T.pos, lineStyle: 2, title: 'TP' + x.n + ' ' + F.money(x.lucro) }); });
-    });
+    var ps = S.ind.pos ? (e.posicoes || []).filter(function (p) { return p.ativo === S.ativo; }) : [];
+    S.pos.set(ps, S.c, e);
     (e.ordens || []).filter(function (o) { return o.ativo === S.ativo; }).forEach(function (o) { add({ price: o.preco_limite, color: T.acc, lineStyle: 1, title: 'ordem ' + o.direcao }); });
     var s = S.sinalSel && (e.pendentes || []).find(function (x) { return x.id === S.sinalSel; });
     if (s && s.ativo === S.ativo) { add({ price: s.preco, color: T.acc, lineStyle: 1, title: 'sinal ' + s.direcao }); add({ price: s.stop_sugerido, color: T.neg, lineStyle: 3, title: 'stop sugerido' }); }
     if (S.ind.liq && S.smart && S.smart.ativo === S.ativo) {
-      (S.smart.j.liquidez_acima || []).forEach(function (p) { add({ price: p, color: T.warn, lineStyle: 3, title: 'liquidez ↑' }); });
-      (S.smart.j.liquidez_abaixo || []).forEach(function (p) { add({ price: p, color: T.warn, lineStyle: 3, title: 'liquidez ↓' }); });
+      /* com posição no gráfico a liquidez fica só no traço: a etiqueta dela caía em cima das do stop e dos TPs */
+      var liq = function (seta) { return function (p) { add({ price: p, color: T.warn, lineStyle: 3, axisLabelVisible: !ps.length, title: ps.length ? '' : 'liquidez ' + seta }); }; };
+      (S.smart.j.liquidez_acima || []).forEach(liq('↑')); (S.smart.j.liquidez_abaixo || []).forEach(liq('↓'));
     }
     pe(e);
   }
@@ -231,13 +231,16 @@
     var e = S.estado || {}, T = tema(), seg = TF_SEG[S.tf] || 900, mk = [], estreito = $('op-chart').clientWidth < 560;
     var snap = function (dt) { var d = A.ts(dt); return d ? Math.floor(d.getTime() / 1000 / seg) * seg : null; };
     (e.trades || []).filter(function (t) { return t.ativo === S.ativo && t.aberto_em; }).forEach(function (t) { var tm = snap(t.aberto_em); if (tm) mk.push({ time: tm, position: t.direcao === 'LONG' ? 'belowBar' : 'aboveBar', color: t.direcao === 'LONG' ? T.pos : T.neg, shape: t.direcao === 'LONG' ? 'arrowUp' : 'arrowDown', text: estreito ? '' : t.direcao }); });
-    (e.posicoes || []).filter(function (p) { return p.ativo === S.ativo && p.aberto_em; }).forEach(function (p) { var tm = snap(p.aberto_em); if (tm) mk.push({ time: tm, position: p.direcao === 'LONG' ? 'belowBar' : 'aboveBar', color: T.warn, shape: p.direcao === 'LONG' ? 'arrowUp' : 'arrowDown', text: estreito ? 'aberta' : p.direcao + ' aberta' }); });
+    (e.posicoes || []).filter(function (p) { return p.ativo === S.ativo && p.aberto_em; }).forEach(function (p) { var tm = snap(p.aberto_em); if (tm) mk.push({ time: tm, position: p.direcao === 'LONG' ? 'belowBar' : 'aboveBar', color: T.warn, shape: p.direcao === 'LONG' ? 'arrowUp' : 'arrowDown', text: S.ind.pos ? '' : estreito ? 'aberta' : p.direcao + ' aberta' }); });
     var t0 = S.c.length ? S.c[0].time : 0; mk = mk.filter(function (m) { return m.time >= t0; }).sort(function (a, b) { return a.time - b.time; });
     try { S.velas.setMarkers(mk); } catch (err) {}
   }
   function pe(e) {
     var ps = (e.posicoes || []).filter(function (p) { return p.ativo === S.ativo; }), h = [];
-    ps.forEach(function (p) { h.push('<span>' + A.esc(p.direcao) + ' entrada <b>' + F.px(p.entrada) + '</b></span><span>stop <b class="neg">' + F.px(p.stop) + '</b>' + (p.stop_abertura != null && Math.abs(p.stop - p.stop_abertura) > 1e-12 ? ' · movido pelo trailing' : '') + '</span><span>P&amp;L <b class="' + F.cls(p.pnl) + '">' + F.money(p.pnl) + '</b></span>'); });
+    ps.forEach(function (p) {
+      var c = A.caixa(p, e), st = c && c.itens.find(function (i) { return i.tipo === 'stop'; });
+      h.push('<span>' + A.esc(p.direcao) + ' entrada <b>' + F.px(p.entrada) + '</b></span><span>stop <b class="neg">' + F.px(p.stop) + '</b>' + (st ? ' (<b class="' + F.cls(st.valor) + '">' + F.money(st.valor) + '</b>)' : '') + (p.stop_abertura != null && Math.abs(p.stop - p.stop_abertura) > 1e-12 ? ' · movido pelo trailing' : '') + '</span><span>P&amp;L <b class="' + F.cls(p.pnl) + '">' + F.money(p.pnl) + '</b></span>' + (c && c.rr ? '<span>risco/retorno <b>' + F.f1(c.rr) + '</b></span>' : ''));
+    });
     if (S.ind.liq && S.smart && S.smart.ativo === S.ativo && S.smart.j.funding_pct != null) h.push('<span>funding <b class="' + F.cls(S.smart.j.funding_pct) + '">' + F.pct(S.smart.j.funding_pct, 4) + '</b></span>');
     $('op-foot').innerHTML = h.join('') || '<span class="mute">sem posição neste par · linhas pontilhadas âmbar = zonas de liquidez do /smartmoney</span>';
   }
@@ -368,7 +371,7 @@
   window.PULSE_VIEWS.operar = {
     id: 'operar', titulo: 'Operar', html: html,
     init: function (root) {
-      S = { root: root, estado: null, ativo: null, tf: A.store.get('pulse.operar.tf') || '1h', c: [], precos: {}, serie: {}, saidas: {}, plines: [], timers: [], offs: [], seqVelas: 0, ind: { ema: true, bb: false, don: false, liq: true }, sinalSel: null, refit: true };
+      S = { root: root, estado: null, ativo: null, tf: A.store.get('pulse.operar.tf') || '1h', c: [], precos: {}, serie: {}, saidas: {}, plines: [], timers: [], offs: [], seqVelas: 0, ind: { ema: true, bb: false, don: false, liq: true, pos: true }, sinalSel: null, refit: true };
       if (TFS.indexOf(S.tf) < 0) S.tf = '1h';
       var me = S;
       A.lib('lightweight-charts.standalone.production.js', 'LightweightCharts').then(function (ok) {
@@ -382,7 +385,7 @@
         var e = S.estado || {}, acha = function (l, id) { return (l || []).find(function (x) { return String(x.id) === id; }); };
         if (t.dataset.par) trocaPar(t.dataset.par);
         else if (t.dataset.tf) { A.store.set('pulse.operar.tf', t.dataset.tf); trocaPar(S.ativo, t.dataset.tf); }
-        else if (t.dataset.ind) { var k = t.dataset.ind; S.ind[k] = !S.ind[k]; t.setAttribute('aria-pressed', String(S.ind[k])); if (k === 'liq') { linhas(); } else indicadores(); }
+        else if (t.dataset.ind) { var k = t.dataset.ind; S.ind[k] = !S.ind[k]; t.setAttribute('aria-pressed', String(S.ind[k])); if (k === 'liq' || k === 'pos') { linhas(); marcadores(); } else indicadores(); }
         else if (t.dataset.ver) { var sv = acha(e.pendentes, t.dataset.ver); if (sv) { S.sinalSel = sv.id; trocaPar(sv.ativo, TFS.indexOf(sv.tf) >= 0 ? sv.tf : S.tf); indicadores(); linhas(); sinais(e); $('op-chart').scrollIntoView({ behavior: A.RM ? 'auto' : 'smooth', block: 'center' }); } }
         else if (t.hasAttribute('data-fecha-anal')) { S.sinalSel = null; analise(); linhas(); sinais(e); }
         else if (t.dataset.conf) { var s = acha(e.pendentes, t.dataset.conf); if (s) A.operarSinal(s); }

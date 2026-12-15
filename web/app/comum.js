@@ -78,15 +78,23 @@
      que está na corretora (`qty`, já no lote dela); senão a fração do tamanho ORIGINAL, e o último alvo leva o
      que sobrou, salvo no plano de resto livre. Alvo já feito mostra o P&L LANÇADO no diário; a conta só
      responde por ele se o trade já saiu dos 30 do /estado. Devolve null quando a posição não tem plano. */
-  A.alvos = function (p, e) {
+  function contaPos(p, e) {
     var plano = null; try { plano = p && p.tps ? JSON.parse(p.tps) : null; } catch (x) { plano = null; }
-    var nv = (plano && plano.niveis) || [], ent = +(p || {}).entrada, lev = +(p || {}).alavancagem;
-    if (!nv.length || !(ent > 0) || !(lev > 0)) return null;
+    var ent = +(p || {}).entrada, lev = +(p || {}).alavancagem;
+    if (!(ent > 0) || !(lev > 0)) return null;
     e = e || A.estado || {};
     var tS = parseFloat((e.config || {}).taxa_por_lado); if (!isFinite(tS)) tS = 0.0005;
     var tE = p.taxa_entrada != null ? +p.taxa_entrada : tS, d = p.direcao === 'LONG' ? 1 : -1;
-    var q0 = +p.qty_inicial || (+plano.valor_inicial || +p.valor_reais) * lev / ent, aberta = +p.qty || +p.valor_reais * lev / ent, livre = aberta;
-    var lucro = function (q, px) { return q * ent * (d * (px / ent - 1) - tE - tS); };
+    return {
+      plano: plano || {}, ent: ent, d: d, aberta: +p.qty || +p.valor_reais * lev / ent,
+      q0: +p.qty_inicial || (+(plano || {}).valor_inicial || +p.valor_reais) * lev / ent,
+      lucro: function (q, px) { return q * ent * (d * (px / ent - 1) - tE - tS); }
+    };
+  }
+  A.alvos = function (p, e) {
+    var k = contaPos(p, e), nv = (k && k.plano.niveis) || []; if (!nv.length) return null;
+    e = e || A.estado || {};
+    var plano = k.plano, q0 = k.q0, livre = k.aberta, lucro = k.lucro;
     var itens = nv.map(function (t, i) {
       var o = { n: i + 1, preco: +t.preco, r: +t.r, fonte: t.fonte || '', feito: !!t.feito, pulado: !!t.pulado, pct: (+t.frac || 0) * 100, lucro: null };
       if (o.pulado) return o;
@@ -108,6 +116,106 @@
     return '<div class="alvos">' + al.itens.map(function (o) {
       return '<span' + (o.feito ? ' class="ok"' : '') + '>TP' + o.n + ' ' + F.px(o.preco) + ' ' + (o.pulado ? '<i>sem ordem</i>' : '<b class="' + F.cls(o.lucro) + '">' + F.money(o.lucro) + '</b>' + (o.feito ? ' <i>feito</i>' : '')) + '</span>';
     }).join('') + '<span class="tot">' + (al.semAlvo ? 'alvos somam' : 'se bater todos') + ' <b class="' + F.cls(al.total) + '">' + F.money(al.total) + '</b>' + (al.semAlvo ? ' <i>+ ' + F.f0(al.semAlvo) + '% sem alvo</i>' : '') + '</span></div>';
+  };
+
+  /* ================= a posição desenhada no gráfico, como a ferramenta de posição do TradingView =================
+     `A.caixa` é a parte sem tela: que preços entram e o que cada etiqueta diz. O dinheiro do stop é o da parte que
+     ainda está aberta, pela conta do fechamento. Alvo já feito ou sem ordem própria não vira linha: não há mais
+     nada naquele preço. O risco/retorno é do plano inteiro contra o stop ORIGINAL, e some no plano com resto livre
+     (a parte sem alvo não tem retorno para dividir). */
+  A.caixa = function (p, e) {
+    var k = contaPos(p, e); if (!k) return null;
+    var al = A.alvos(p, e), stop = +p.stop || null, dist = function (px) { return F.f1(Math.abs(px / k.ent - 1) * 100) + '%'; };
+    var tps = (al ? al.itens : []).filter(function (o) { return !o.feito && !o.pulado; });
+    var sAb = +p.stop_abertura || stop, perda = sAb ? -k.lucro(k.q0, sAb) : 0, rr = al && !al.semAlvo && perda > 0 ? al.total / perda : null;
+    var nStop = stop ? k.lucro(k.aberta, stop) : null, ganho = !!stop && k.d * (stop - k.ent) > 0;
+    var itens = [{ tipo: 'entrada', preco: k.ent, cor: +p.pnl >= 0 ? 'pos' : 'neg', curto: [p.direcao + ' ' + F.money(p.pnl)],
+      longo: [p.direcao + ' ' + F.f0(p.alavancagem) + 'x · ' + F.money(p.pnl)].concat(rr ? ['risco/retorno ' + F.f1(rr)] : []) }];
+    if (stop) itens.push({ tipo: 'stop', preco: stop, cor: nStop >= 0 ? 'pos' : 'neg', valor: nStop, curto: ['Stop ' + F.money(nStop)], longo: ['Stop ' + F.money(nStop) + ' · ' + dist(stop)] });
+    tps.forEach(function (o) { itens.push({ tipo: 'tp', preco: o.preco, cor: 'pos', valor: o.lucro, curto: ['TP' + o.n + ' ' + F.money(o.lucro)], longo: ['TP' + o.n + ' ' + F.money(o.lucro) + ' · ' + dist(o.preco)] }); });
+    var px = itens.map(function (i) { return i.preco; });
+    return { direcao: p.direcao, entrada: k.ent, stop: stop, stopNoLucro: ganho, rr: rr, fim: tps.length ? Math[k.d > 0 ? 'max' : 'min'].apply(null, tps.map(function (o) { return o.preco; })) : null,
+      aberto: p.aberto_em, itens: itens, min: Math.min.apply(null, px), max: Math.max.apply(null, px) };
+  };
+
+  /* Uma por série de velas. `set(posicoes, velas, e)` a cada retrato (posição vazia limpa tudo) e `encaixa()` no
+     lugar do fitContent().
+     A ESCALA é metade do serviço: a biblioteca ajusta o eixo só pelas velas, então stop e TP fora da faixa delas
+     existiam como linha e ninguém os via. `autoscaleInfo` põe a posição inteira na conta do eixo (arrastar o eixo
+     na mão continua valendo). A folga à direita é onde as etiquetas moram, para não cobrir as velas. */
+  A.posNoGrafico = function (chart, serie) {
+    var caixas = [], velas = [], plines = [], folga = false, pede = function () {};
+    var ts = function () { return chart.timeScale(); };
+    function xVela(i) { var v = velas[i], x = v ? ts().timeToCoordinate(v.time) : null; return x == null ? null : x; }
+    function iEntrada(c) {                                   /* a vela em que a posição abriu; -1 = antes da primeira da tela */
+      var d = A.ts(c.aberto), t = d ? d.getTime() / 1000 : 0, i = velas.length - 1;
+      while (i >= 0 && velas[i].time > t) i--;
+      return i;
+    }
+    function cada(fn) {
+      return function (alvo) {
+        alvo.useMediaCoordinateSpace(function (s) {
+          caixas.forEach(function (c) {
+            var i = iEntrada(c), x0 = i < 0 ? 0 : xVela(i); if (x0 == null || x0 > s.mediaSize.width) return;
+            s.context.save(); fn(s.context, c, Math.max(0, x0), s.mediaSize.width, s.mediaSize.height); s.context.restore();
+          });
+        });
+      };
+    }
+    var zonas = cada(function (g, c, x0, W) {
+      var faixa = function (a, b, cor) { var ya = serie.priceToCoordinate(a), yb = serie.priceToCoordinate(b); if (ya == null || yb == null) return; g.fillStyle = cor; g.fillRect(x0, Math.min(ya, yb), W - x0, Math.abs(ya - yb)); };
+      if (c.fim != null) faixa(c.entrada, c.fim, A.rgba('pos', .14));
+      if (c.stop != null) faixa(c.entrada, c.stop, A.rgba(c.stopNoLucro ? 'pos' : 'neg', c.stopNoLucro ? .16 : .18));
+    });
+    var etiquetas = cada(function (g, c, x0, W, H) {
+      var largo = W >= 480, fs = largo ? 11 : 10, lh = fs + 4, xu = xVela(velas.length - 1), esq = xu != null && xu < W ? Math.max(x0, xu) : x0;
+      g.font = '600 ' + fs + 'px "Fira Code", monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      var l = c.itens.map(function (o) {
+        var tx = largo ? o.longo : o.curto, w = Math.max.apply(null, tx.map(function (t) { return g.measureText(t).width; })) + 14, h = tx.length * lh + 4;
+        return { tx: tx, w: w, h: h, cor: o.cor, y: serie.priceToCoordinate(o.preco) };
+      }).filter(function (o) { return o.y != null && o.y > -4 && o.y < H + 4; }).sort(function (a, b) { return a.y - b.y; });
+      /* preços colados: uma etiqueta empurra a outra em vez de cobrir */
+      l.forEach(function (o, i) { var min = i ? l[i - 1].y + l[i - 1].h / 2 + 2 : 2; o.y = Math.max(o.y, min + o.h / 2); });
+      for (var i = l.length - 1, teto = H - 2; i >= 0; i--) { l[i].y = Math.min(l[i].y, teto - l[i].h / 2); teto = l[i].y - l[i].h / 2 - 2; }
+      l.forEach(function (o) {
+        var cx = Math.max(o.w / 2 + 4, Math.min((esq + W) / 2, W - o.w / 2 - 4)), x = cx - o.w / 2, y = o.y - o.h / 2, r = 4;
+        g.fillStyle = A.cor(o.cor); g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + o.w, y, x + o.w, y + o.h, r); g.arcTo(x + o.w, y + o.h, x, y + o.h, r); g.arcTo(x, y + o.h, x, y, r); g.arcTo(x, y, x + o.w, y, r); g.closePath(); g.fill();
+        g.fillStyle = A.cor('bg'); o.tx.forEach(function (t, k) { g.fillText(t, cx, y + 2 + lh * (k + .5) + .5); });
+      });
+    });
+    /* folga à direita, em velas, do tamanho de uma etiqueta. A largura vem da opção do gráfico (menos o eixo): a do
+       timeScale ainda é 0 antes do primeiro desenho */
+    function abreFolga() {
+      var W = Math.max(200, chart.options().width - 62), px = W < 480 ? 112 : 200;
+      folga = caixas.length > 0; ts().applyOptions({ rightOffset: folga ? Math.ceil(velas.length * px / (W - px)) : 0 });
+    }
+    var vista = function (z, desenha) { var r = { draw: desenha }; return { zOrder: function () { return z; }, renderer: function () { return r; } }; };
+    var vistas = [vista('bottom', zonas), vista('top', etiquetas)];
+    serie.attachPrimitive({
+      attached: function (o) { pede = o.requestUpdate; }, detached: function () { pede = function () {}; },
+      updateAllViews: function () {}, paneViews: function () { return vistas; },
+      autoscaleInfo: function () {
+        if (!caixas.length) return null;
+        return { priceRange: { minValue: Math.min.apply(null, caixas.map(function (c) { return c.min; })), maxValue: Math.max.apply(null, caixas.map(function (c) { return c.max; })) } };
+      }
+    });
+    return {
+      set: function (posicoes, vs, e) {
+        velas = vs || [];
+        /* sem velas (trocando de par) não há onde desenhar, e a folga do gráfico anterior fica como está */
+        caixas = velas.length ? (posicoes || []).map(function (p) { return A.caixa(p, e); }).filter(Boolean) : [];
+        plines.forEach(function (l) { try { serie.removePriceLine(l); } catch (x) {} }); plines = [];
+        caixas.forEach(function (c) { c.itens.forEach(function (o) {
+          plines.push(serie.createPriceLine({ price: o.preco, color: A.cor(o.tipo === 'entrada' ? 'txt2' : o.tipo === 'stop' ? 'neg' : 'pos'), lineWidth: o.tipo === 'entrada' ? 2 : 1, lineStyle: o.tipo === 'entrada' ? 0 : 2, axisLabelVisible: true, title: '' }));
+        }); });
+        /* só quando a posição aparece ou some: aplicar a folga ROLA o gráfico, e a cada retrato isso arrancaria da
+           mão de quem está olhando o passado */
+        if (velas.length && caixas.length > 0 !== folga) abreFolga();
+        pede();
+      },
+      /* no lugar do fitContent(), depois do `set`: refaz a folga para o tamanho de agora e encaixa as velas */
+      encaixa: function () { abreFolga(); ts().fitContent(); }
+    };
   };
 
   /* ================= tela da posição: o que ela diz, para as duas casas =================
