@@ -609,11 +609,10 @@
         '<div id="an-rel" style="display:grid;gap:8px"></div>';
     },
     init: function () {
-      var self = this, cfg = (A.estado || {}).config || {};
-      this.ativos = String(cfg.ativos || 'BTC/USDT,ETH/USDT,SOL/USDT').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
-      this.ativo = A.store.get('m.an.ativo'); if (this.ativos.indexOf(this.ativo) < 0) this.ativo = this.ativos[0];
+      var self = this;
+      this.ativo = A.store.get('m.an.ativo') || 'BTC/USDT'; this.ativos = [this.ativo]; this.cfgAtivos = null;
       this.tf = A.store.get('m.an.tf') || '1h'; this.seq = 0;
-      this.pintaSel();
+      this.pintaSel(); this.lista(A.estado);
       $('an-pares').addEventListener('click', function (ev) { var b = ev.target.closest('[data-a]'); if (!b) return; self.ativo = b.dataset.a; self.c = []; A.store.set('m.an.ativo', self.ativo); self.pintaSel(); self.carrega(); });
       $('an-tf').addEventListener('click', function (ev) { var b = ev.target.closest('[data-tf]'); if (!b) return; self.tf = b.dataset.tf; A.store.set('m.an.tf', self.tf); self.pintaSel(); self.carrega(); });
       A.lib('lightweight-charts.standalone.production.js', 'LightweightCharts').then(function (ok) {
@@ -624,6 +623,19 @@
       this.timers = [setInterval(function () { self.carrega(true); }, 60000)];
     },
     destroy: function () { (this.timers || []).forEach(clearInterval); if (this.ro) this.ro.disconnect(); if (this.ch) { try { this.ch.remove(); } catch (e) {} } this.ch = null; },
+    /* Os pares moram na config, que só chega com o primeiro /estado: ao recarregar direto nesta tela ela
+       ainda não existe. Até lá fica só o par em uso; o update refaz a lista. Devolve true se o par mudou. */
+    lista: function (e) {
+      var txt = String(((e || {}).config || {}).ativos || ''), antes = this.ativo;
+      var l = txt.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+      if (!l.length || txt === this.cfgAtivos) return false;
+      this.cfgAtivos = txt; this.ativos = l; if (l.indexOf(antes) < 0) this.ativo = l[0];
+      this.pintaSel();
+      /* a fileira rola: sem isto ela abre no BTC e o par em uso fica fora da tela, parecendo nenhum escolhido */
+      var f = $('an-pares'), b = f.querySelector('[aria-pressed="true"]');
+      if (b) f.scrollLeft += b.getBoundingClientRect().left - f.getBoundingClientRect().left - (f.clientWidth - b.offsetWidth) / 2;
+      return this.ativo !== antes;
+    },
     pintaSel: function () {
       var self = this;
       $('an-pares').innerHTML = this.ativos.map(function (a) { return '<button type="button" data-a="' + esc(a) + '" aria-pressed="' + (a === self.ativo) + '">' + esc(F.base(a)) + '</button>'; }).join('');
@@ -676,6 +688,7 @@
     },
     update: function (e) {
       if (!$('an-rel')) return;
+      if (this.lista(e)) { this.c = []; this.carrega(); }
       this.posicao(e);
       var a = this.ativo, sg = (e.pendentes || []).filter(function (s) { return s.ativo === a; }), ps = (e.posicoes || []).filter(function (p) { return p.ativo === a; });
       $('an-rel').innerHTML = (ps.length ? '<div class="m-sec"><h5>Posição neste par</h5></div>' + ps.map(posItem).join('') : '') + (sg.length ? '<div class="m-sec"><h5>Sinal neste par</h5></div>' + sg.map(function (s) { return sigItem(s, e); }).join('') : '');
