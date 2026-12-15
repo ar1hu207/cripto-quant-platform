@@ -5,10 +5,17 @@ liquidacao antes do stop, teto de risco aberto) mora uma vez so, em `web/app/com
 celular ganhasse uma copia, a primeira correcao feita num lado deixaria o outro mostrando uma
 perda no pior caso diferente para o mesmo sinal -- e o backend recusando o que a tela aprovou.
 
-Como o test_front_apollux: so leitura de arquivo, sem navegador, para rodar no CI.
+Como o test_front_apollux: leitura de arquivo, sem navegador, para rodar no CI. So as provas da
+Analise executam a tela, no node com DOM de mentira.
 """
+import json
 import os
 import re
+import subprocess
+
+import pytest
+
+from tests.test_front_alvos import NODE
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(RAIZ, "web")
@@ -172,3 +179,55 @@ def test_desligar_o_filtro_do_diario_no_celular_passa_pelo_arraste():
     assert 'class="filtro-bar" id="m-filtro" href="#apollo" hidden' in js
     assert "fb.hidden = A.filtro.ligado(e);" in js
     assert ".filtro-bar[hidden]{display:none}" in _ler(WEB, "m.html")
+
+
+def _analise(guardado, passos):
+    """Roda a tela Analise de verdade no node, com DOM de mentira, e devolve o estado depois de cada
+    passo (`passos` = a config `ativos` de cada /estado que chega; a tela abre antes do primeiro)."""
+    if not NODE:
+        pytest.skip("sem node")
+    js = _ler(WEB, "app", "m", "app.js")
+    tela = re.search(r"  TELAS\.analise = \{.*?\n  \};\n", js, re.S).group(0)
+    prog = ("var TELAS={},tela,pintou=0,cargas=[];"
+            "var els={};function $(id){return els[id]=els[id]||{addEventListener:function(){},querySelector:function(){return null},querySelectorAll:function(){return[]},"
+            "set innerHTML(v){if(id==='an-pares')pintou++;this.h=v},get innerHTML(){return this.h}}}"
+            "var esc=String,F={base:function(a){return a.split('/')[0]}};"
+            f"var A={{estado:null,store:{{get:function(k){{return k==='m.an.ativo'?{json.dumps(guardado)}:null}},set:function(){{}}}},"
+            "lib:function(){return new Promise(function(){})}};"
+            f"{tela}"
+            "tela=TELAS.analise;tela.carrega=function(){cargas.push(this.ativo)};"
+            "function foto(){return{par:tela.ativo,chips:($('an-pares').h.match(/data-a=\"[^\"]+/g)||[]).map(function(x){return x.slice(8)}),"
+            "aceso:(($('an-pares').h.match(/data-a=\"([^\"]+)\" aria-pressed=\"true\"/)||[])[1]),pintou:pintou,cargas:cargas.slice()}}"
+            "var saida=[];tela.init();saida.push(foto());"
+            f"{json.dumps(passos)}.forEach(function(c){{A.estado={{config:{{ativos:c}}}};tela.update(A.estado);saida.push(foto())}});"
+            "tela.destroy();console.log(JSON.stringify(saida));")
+    r = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+PARES = "BTC/USDT,ETH/USDT,SOL/USDT,LINK/USDT,ZEC/USDT"
+
+
+def test_analise_recarregada_mostra_todos_os_pares_quando_a_config_chega():
+    """15/12: recarregar direto na Analise deixava 3 pares ate sair e voltar. A lista vinha da config,
+    lida uma vez no init, antes do primeiro /estado. O par guardado tambem se perdia (caia em BTC)."""
+    antes, depois = _analise("LINK/USDT", [PARES])
+    assert antes["chips"] == ["LINK/USDT"] and antes["par"] == "LINK/USDT"
+    assert depois["chips"] == PARES.split(",")
+    assert depois["par"] == depois["aceso"] == "LINK/USDT"
+    assert depois["cargas"] == [], "o par nao mudou: nao ha por que baixar as velas de novo"
+
+
+def test_analise_nao_redesenha_os_pares_a_cada_estado():
+    """O /estado chega a cada 3s: refazer os botoes toda vez engoliria o toque e o foco."""
+    fotos = _analise("LINK/USDT", [PARES, PARES, "", PARES])
+    assert fotos[1]["pintou"] == fotos[-1]["pintou"]
+    assert fotos[-1]["chips"] == PARES.split(",")
+
+
+def test_analise_troca_de_par_se_o_guardado_saiu_da_config():
+    """Par guardado noutra conta, ou tirado da lista: cai no primeiro e recarrega o grafico uma vez."""
+    _, depois, de_novo = _analise("VELHO/USDT", [PARES, PARES])
+    assert depois["par"] == depois["aceso"] == "BTC/USDT"
+    assert de_novo["cargas"] == ["BTC/USDT"]
