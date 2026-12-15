@@ -98,8 +98,10 @@
   function ema(v, n) { var k = 2 / (n + 1), o = [], p = null; for (var i = 0; i < v.length; i++) { p = p == null ? v[i] : v[i] * k + p * (1 - k); o.push(p); } return o; }
   function tend(c) { if (!c || c.length < 55) return null; var cl = c.map(function (x) { return x.close; }), a = ema(cl, 20), b = ema(cl, 50), i = cl.length - 1, d = (a[i] - b[i]) / b[i]; return Math.abs(d) < 0.002 ? 'lateral' : d > 0 ? 'alta' : 'baixa'; }
   function atrPct(c, n) { if (!c || c.length < n + 1) return null; var s = 0; for (var i = c.length - n; i < c.length; i++) { var p = c[i - 1].close; s += Math.max(c[i].high - c[i].low, Math.abs(c[i].high - p), Math.abs(c[i].low - p)); } return s / n / c[c.length - 1].close * 100; }
+  /* Um ponto por vela, as n primeiras sem valor: o gráfico do RSI anda com o das velas pela ORDEM do ponto
+     (logical range), não pela hora. Começando na vela n, a linha saía n velas à esquerda do lugar. */
   function rsiSerie(c, n) {
-    var o = []; if (c.length <= n) return o; var g = 0, l = 0;
+    if (c.length <= n) return []; var o = c.slice(0, n).map(function (x) { return { time: x.time }; }), g = 0, l = 0;
     for (var i = 1; i <= n; i++) { var d = c[i].close - c[i - 1].close; if (d > 0) g += d; else l -= d; }
     g /= n; l /= n; o.push({ time: c[n].time, value: l ? 100 - 100 / (1 + g / l) : 100 });
     for (var j = n + 1; j < c.length; j++) { var d2 = c[j].close - c[j - 1].close; g = (g * (n - 1) + Math.max(d2, 0)) / n; l = (l * (n - 1) + Math.max(-d2, 0)) / n; o.push({ time: c[j].time, value: l ? 100 - 100 / (1 + g / l) : 100 }); }
@@ -152,6 +154,14 @@
   /* ---------- gráfico + RSI ---------- */
   function tema() { return { txt: A.cor('mute'), line: A.rgba('line', .55), pos: A.cor('pos'), neg: A.cor('neg'), acc: A.cor('accent'), warn: A.cor('warn'), info: A.cor('info'), txt2: A.cor('txt2') }; }
   function opts(el, T, h, fmtP) { var L = A.lwcLocal(fmtP); return { width: el.clientWidth || 600, height: h, localization: L.localization, layout: { background: { color: 'transparent' }, textColor: T.txt, fontFamily: 'Fira Code, monospace', fontSize: 11 }, grid: { vertLines: { color: T.line }, horzLines: { color: T.line } }, timeScale: { timeVisible: true, borderColor: T.line, tickMarkFormatter: L.tick }, rightPriceScale: { borderColor: T.line, minimumWidth: 72 } }; }
+  /* O RSI mora num gráfico à parte, que só acompanha o de cima: mesma janela e mesma largura de eixo. O eixo de
+     preço alarga com o número ("46.351,7") e, sem copiar, a área do RSI fica maior e a linha escorrega da vela. */
+  function segue() {
+    if (!S || !S.ch || !S.chR) return;
+    var w = S.ch.priceScale('right').width(), r = S.ch.timeScale().getVisibleLogicalRange();
+    if (w) S.chR.priceScale('right').applyOptions({ minimumWidth: w });
+    if (r) S.chR.timeScale().setVisibleLogicalRange(r);
+  }
   function monta() {
     var el = $('an-chart'), er = $('an-rsi'), T = tema();
     S.ch = LightweightCharts.createChart(el, opts(el, T, el.clientHeight || 380, function (v) { return F.fix(v, S && S.prec != null ? S.prec : F.pxCasas(v)); }));
@@ -159,10 +169,12 @@
     var ln = function (c, w, st) { return S.ch.addLineSeries({ color: c, lineWidth: w, lineStyle: st || 0, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }); };
     S.pos = A.posNoGrafico(S.ch, S.v);
     S.ser = { e20: ln(T.acc, 2), e50: ln(T.warn, 2), bu: ln(T.txt2, 1), bm: ln(T.txt2, 1, 2), bl: ln(T.txt2, 1), du: ln(T.info, 1, 1), dl: ln(T.info, 1, 1) };
-    S.chR = LightweightCharts.createChart(er, Object.assign(opts(er, T, er.clientHeight || 110, F.f1), { timeScale: { visible: false, borderColor: T.line } }));
+    S.chR = LightweightCharts.createChart(er, Object.assign(opts(er, T, er.clientHeight || 110, F.f1), { timeScale: { visible: false, borderColor: T.line },
+      handleScroll: false, handleScale: false }));          /* roda ou arraste aqui mexeria só no RSI e soltaria os dois */
     S.rsi = S.chR.addLineSeries({ color: T.warn, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: true });
     [70, 30].forEach(function (v) { S.rsi.createPriceLine({ price: v, color: T.txt2, lineWidth: 1, lineStyle: 2, axisLabelVisible: false }); });
-    S.ch.timeScale().subscribeVisibleLogicalRangeChange(function (r) { if (r && S && S.chR) S.chR.timeScale().setVisibleLogicalRange(r); });
+    S.ch.timeScale().subscribeVisibleLogicalRangeChange(segue);
+    S.ch.timeScale().subscribeSizeChange(segue); S.chR.timeScale().subscribeSizeChange(segue);
     S.ro = new ResizeObserver(function () { if (!S) return; if (S.ch && el.clientWidth) S.ch.applyOptions({ width: el.clientWidth }); if (S.chR && er.clientWidth) S.chR.applyOptions({ width: er.clientWidth }); });
     S.ro.observe(el);
   }
@@ -197,7 +209,7 @@
     S.ser.du.setData(u); S.ser.dl.setData(l);
     posicao();
     $('an-rsi').hidden = !i.rsi; S.rsi.setData(i.rsi ? rsiSerie(c, 14) : []);
-    if (i.rsi && S.chR) { S.chR.applyOptions({ width: $('an-rsi').clientWidth }); var r = S.ch.timeScale().getVisibleLogicalRange(); if (r) S.chR.timeScale().setVisibleLogicalRange(r); }
+    if (i.rsi && S.chR) { S.chR.applyOptions({ width: $('an-rsi').clientWidth }); segue(); }
   }
 
   /* ---------- painel do ativo ---------- */
