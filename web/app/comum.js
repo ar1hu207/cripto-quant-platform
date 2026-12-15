@@ -71,6 +71,45 @@
   }
   A.ticket = { calc: calc, previa: previa, levMax: levMax, liqAntes: liqAntes };
 
+  /* ================= alvos: quanto cada TP tira da posição =================
+     A conta é a do fechamento (`simulador._pnl`): movimento até o alvo sobre o pedaço que sai nele, menos a
+     taxa de entrada (a gravada NA POSIÇÃO, que pode ser maker) e a de saída. Funding fica de fora: depende de
+     quanto tempo a posição ainda dura. O tamanho do pedaço, na ordem em que é confiável: a quantidade da ordem
+     que está na corretora (`qty`, já no lote dela); senão a fração do tamanho ORIGINAL, e o último alvo leva o
+     que sobrou, salvo no plano de resto livre. Alvo já feito mostra o P&L LANÇADO no diário; a conta só
+     responde por ele se o trade já saiu dos 30 do /estado. Devolve null quando a posição não tem plano. */
+  A.alvos = function (p, e) {
+    var plano = null; try { plano = p && p.tps ? JSON.parse(p.tps) : null; } catch (x) { plano = null; }
+    var nv = (plano && plano.niveis) || [], ent = +(p || {}).entrada, lev = +(p || {}).alavancagem;
+    if (!nv.length || !(ent > 0) || !(lev > 0)) return null;
+    e = e || A.estado || {};
+    var tS = parseFloat((e.config || {}).taxa_por_lado); if (!isFinite(tS)) tS = 0.0005;
+    var tE = p.taxa_entrada != null ? +p.taxa_entrada : tS, d = p.direcao === 'LONG' ? 1 : -1;
+    var q0 = +p.qty_inicial || (+plano.valor_inicial || +p.valor_reais) * lev / ent, aberta = +p.qty || +p.valor_reais * lev / ent, livre = aberta;
+    var lucro = function (q, px) { return q * ent * (d * (px / ent - 1) - tE - tS); };
+    var itens = nv.map(function (t, i) {
+      var o = { n: i + 1, preco: +t.preco, r: +t.r, fonte: t.fonte || '', feito: !!t.feito, pulado: !!t.pulado, pct: (+t.frac || 0) * 100, lucro: null };
+      if (o.pulado) return o;
+      if (o.feito) {
+        var tr = (e.trades || []).filter(function (x) { return x.ativo === p.ativo && x.aberto_em === p.aberto_em && x.motivo_saida === 'tp' + o.n; });
+        o.lucro = tr.length ? tr.reduce(function (a, x) { return a + (+x.pnl_reais || 0); }, 0) : lucro((+t.frac || 0) * q0, +t.fill || o.preco);
+        return o;
+      }
+      var q = +t.qty > 0 ? +t.qty : i === nv.length - 1 && !plano.resto_livre ? livre : (+t.frac || 0) * q0;
+      q = Math.max(0, Math.min(q, livre)); livre -= q;
+      o.pct = q0 ? q / q0 * 100 : 0; o.lucro = lucro(q, o.preco);
+      return o;
+    });
+    return { itens: itens, total: itens.reduce(function (a, o) { return a + (o.lucro || 0); }, 0), semAlvo: q0 && livre / q0 > 0.01 ? livre / q0 * 100 : 0 };
+  };
+  /* A linha dos alvos nos cartões e tabelas das duas casas (estilo .alvos no index.html e no m.html). */
+  A.alvosHtml = function (p, e) {
+    var al = A.alvos(p, e); if (!al) return '';
+    return '<div class="alvos">' + al.itens.map(function (o) {
+      return '<span' + (o.feito ? ' class="ok"' : '') + '>TP' + o.n + ' ' + F.px(o.preco) + ' ' + (o.pulado ? '<i>sem ordem</i>' : '<b class="' + F.cls(o.lucro) + '">' + F.money(o.lucro) + '</b>' + (o.feito ? ' <i>feito</i>' : '')) + '</span>';
+    }).join('') + '<span class="tot">' + (al.semAlvo ? 'alvos somam' : 'se bater todos') + ' <b class="' + F.cls(al.total) + '">' + F.money(al.total) + '</b>' + (al.semAlvo ? ' <i>+ ' + F.f0(al.semAlvo) + '% sem alvo</i>' : '') + '</span></div>';
+  };
+
   /* status do sinal: o MESMO julgamento do clássico (statusEntrada), lógica intocada */
   A.statusEntrada = function (s, pa) {
     if (!pa) return { txt: 'aguardando preço ao vivo', cls: 'neutro' };

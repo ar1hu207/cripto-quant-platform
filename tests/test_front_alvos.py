@@ -1,0 +1,148 @@
+"""O lucro de cada TP no painel (`A.alvos`, web/app/comum.js).
+
+O numero que a tela promete tem de ser o que o bot lanca quando o alvo bate. Por isso a prova
+roda o `comum.js` de verdade no node e compara com `simulador._pnl`, a funcao do fechamento, em
+vez de repetir a formula aqui. Sem node na maquina as provas de conta sao puladas; as de leitura
+de arquivo rodam sempre.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+
+import pytest
+
+import simulador
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WEB = os.path.join(RAIZ, "web")
+NODE = shutil.which("node")
+CFG = {"taxa_por_lado": "0.0005"}
+
+# a posicao real de 15/12 na conta R (numeros do livro), so com os campos que a conta usa
+LINK = {
+    "id": 39, "ativo": "LINK/USDT", "direcao": "SHORT", "entrada": 6.922, "alavancagem": 9.0,
+    "valor_reais": 21.47358222222222, "taxa_entrada": 0.0002, "qty": 27.92, "qty_inicial": 27.92,
+    "aberto_em": "2026-12-15 08:16:30.358000",
+    "plano": {"valor_inicial": 21.47358222222222, "niveis": [
+        {"preco": 6.456, "r": 2.0, "fonte": "R", "frac": 0.34, "feito": False, "qty": 9.49},
+        {"preco": 5.94119168, "r": 4.21, "fonte": "estrutura", "frac": 0.33, "feito": False, "qty": 9.21},
+        {"preco": 5.524, "r": 6.0, "fonte": "R", "frac": 0.33, "feito": False, "qty": 9.22}]}}
+
+
+def _ler(*partes):
+    with open(os.path.join(*partes), encoding="utf-8") as f:
+        return f.read()
+
+
+def _alvos(pos, trades=()):
+    if not NODE:
+        pytest.skip("sem node")
+    pos = dict(pos)
+    pos["tps"] = json.dumps(pos.pop("plano")) if pos.get("plano") else pos.get("tps")
+    js = ("global.window={APX:{fmt:{px:String,money:String,cls:function(){return ''},f0:String},on:function(){}},"
+          "matchMedia:function(){return{matches:false}}};"
+          "global.document={documentElement:{style:{setProperty:function(){}}},addEventListener:function(){}};"
+          "global.localStorage={getItem:function(){return null},setItem:function(){}};"
+          f"require({json.dumps(os.path.join(WEB, 'app', 'comum.js'))});"
+          f"var p={json.dumps(pos)},e={json.dumps({'config': CFG, 'trades': list(trades)})};"
+          "console.log(JSON.stringify({a:window.APX.alvos(p,e),h:window.APX.alvosHtml(p,e)}));")
+    r = subprocess.run([NODE, "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def _papel(**k):
+    """Posicao de papel: sem `qty`, o pedaco sai da fracao do tamanho original."""
+    p = {"ativo": "SOL/USDT", "direcao": "LONG", "entrada": 100.0, "alavancagem": 5.0, "valor_reais": 1000.0,
+         "taxa_entrada": None, "aberto_em": "2026-12-15 09:00:00",
+         "plano": {"valor_inicial": 1000.0, "niveis": [
+             {"preco": 104.0, "r": 2.0, "fonte": "R", "frac": 0.34, "feito": False},
+             {"preco": 108.0, "r": 4.0, "fonte": "R", "frac": 0.33, "feito": False},
+             {"preco": 112.0, "r": 6.0, "fonte": "R", "frac": 0.33, "feito": False}]}}
+    p.update(k)
+    return p
+
+
+def _do_bot(pos, margem, preco):
+    return simulador._pnl({**pos, "valor_reais": margem}, preco, CFG)[0]
+
+
+def test_conta_real_usa_a_quantidade_da_ordem_e_bate_com_o_fechamento():
+    a = _alvos(LINK)["a"]
+    for o, t in zip(a["itens"], LINK["plano"]["niveis"]):
+        assert o["lucro"] == pytest.approx(_do_bot(LINK, t["qty"] * 6.922 / 9, t["preco"]), abs=1e-6)
+    assert a["total"] == pytest.approx(sum(o["lucro"] for o in a["itens"]))
+    assert a["total"] == pytest.approx(26.2, abs=0.1) and a["semAlvo"] == 0
+
+
+@pytest.mark.parametrize("direcao,alvos", [("LONG", (104.0, 108.0, 112.0)), ("SHORT", (96.0, 92.0, 88.0))])
+def test_papel_usa_a_fracao_do_original_nos_dois_lados(direcao, alvos):
+    p = _papel(direcao=direcao)
+    for t, px in zip(p["plano"]["niveis"], alvos):
+        t["preco"] = px
+    a = _alvos(p)["a"]
+    for o, px, m in zip(a["itens"], alvos, (340.0, 330.0, 330.0)):
+        assert o["lucro"] == pytest.approx(_do_bot(p, m, px), abs=1e-6)
+
+
+def test_alvo_feito_mostra_o_lancado_e_os_outros_nao_encolhem():
+    """Depois do TP1 a margem aberta cai para 660; a fracao continua sendo do ORIGINAL."""
+    p = _papel(valor_reais=660.0)
+    p["plano"]["niveis"][0].update(feito=True, fill=104.0)
+    tr = {"ativo": "SOL/USDT", "aberto_em": p["aberto_em"], "motivo_saida": "tp1", "pnl_reais": 61.23}
+    outro = {**tr, "aberto_em": "2026-12-01 09:00:00", "pnl_reais": 999.0}      # mesmo par, outra posicao
+    a = _alvos(p, [tr, outro])["a"]
+    assert a["itens"][0]["lucro"] == 61.23
+    assert a["itens"][1]["lucro"] == pytest.approx(_do_bot(p, 330.0, 108.0), abs=1e-6)
+    assert a["itens"][2]["lucro"] == pytest.approx(_do_bot(p, 330.0, 112.0), abs=1e-6)
+    # o trade ja saiu dos 30 do /estado: a conta responde, com o preco em que encheu
+    assert _alvos(p)["a"]["itens"][0]["lucro"] == pytest.approx(_do_bot(p, 340.0, 104.0), abs=1e-6)
+
+
+def test_resto_livre_nao_vira_lucro_do_ultimo_alvo():
+    """Plano com `resto_livre` (conta C): 34% no TP1 e 66% sem alvo. Dar os 66% ao TP1 triplicaria
+    o numero na tela."""
+    p = _papel()
+    p["plano"].update(resto_livre=True, niveis=p["plano"]["niveis"][:1])
+    a = _alvos(p)["a"]
+    assert a["total"] == pytest.approx(_do_bot(p, 340.0, 104.0), abs=1e-6)
+    assert a["semAlvo"] == pytest.approx(66.0)
+
+
+def test_sem_plano_ou_plano_quebrado_nao_desenha_nada():
+    for tps in (None, "", "{quebrado", '{"niveis": []}'):
+        p = _papel()
+        p.pop("plano")
+        r = _alvos({**p, "tps": tps})
+        assert r["a"] is None and r["h"] == ""
+
+
+def test_alvo_pulado_por_lote_nao_promete_dinheiro():
+    p = _papel()
+    p["plano"]["niveis"][0].update(feito=True, pulado=True)
+    a = _alvos(p)["a"]
+    assert a["itens"][0]["lucro"] is None
+    assert a["total"] == pytest.approx(a["itens"][1]["lucro"] + a["itens"][2]["lucro"])
+
+
+def test_fatia_repassada_pelo_lote_conta_no_alvo_que_a_levou():
+    """[TP-4] BTC em 0,002: o TP1 nao cabe num lote e a fatia dele sai no TP2. O percentual e o
+    dinheiro vem da quantidade da ordem, nao da fracao do plano (33%)."""
+    p = _papel(ativo="BTC/USDT", direcao="SHORT", entrada=47000.0, alavancagem=10.0, valor_reais=9.4,
+               qty=0.002, qty_inicial=0.002)
+    for t, px, q in zip(p["plano"]["niveis"], (45500.0, 44000.0, 42500.0), (None, 0.001, 0.001)):
+        t.update(preco=px, **({"qty": q} if q else {"feito": True, "pulado": True}))
+    a = _alvos(p)["a"]
+    assert [round(o["pct"]) for o in a["itens"][1:]] == [50, 50] and a["semAlvo"] == 0
+    assert a["itens"][1]["lucro"] == pytest.approx(_do_bot(p, 4.7, 44000.0), abs=1e-6)
+
+
+def test_a_conta_mora_so_no_comum_e_as_duas_casas_a_usam():
+    for partes in (("m", "app.js"), ("views", "painel.js"), ("views", "operar.js")):
+        js = _ler(WEB, "app", *partes)
+        assert "A.alvosHtml(" in js, partes
+        assert not re.search(r"JSON\.parse\(p\.tps", js), f"{partes} le o plano por conta propria"
+    for html in ("index.html", "m.html"):
+        assert ".alvos{" in _ler(WEB, html), html
