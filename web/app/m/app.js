@@ -614,7 +614,7 @@
       this.ativo = A.store.get('m.an.ativo'); if (this.ativos.indexOf(this.ativo) < 0) this.ativo = this.ativos[0];
       this.tf = A.store.get('m.an.tf') || '1h'; this.seq = 0;
       this.pintaSel();
-      $('an-pares').addEventListener('click', function (ev) { var b = ev.target.closest('[data-a]'); if (!b) return; self.ativo = b.dataset.a; A.store.set('m.an.ativo', self.ativo); self.pintaSel(); self.carrega(); });
+      $('an-pares').addEventListener('click', function (ev) { var b = ev.target.closest('[data-a]'); if (!b) return; self.ativo = b.dataset.a; self.c = []; A.store.set('m.an.ativo', self.ativo); self.pintaSel(); self.carrega(); });
       $('an-tf').addEventListener('click', function (ev) { var b = ev.target.closest('[data-tf]'); if (!b) return; self.tf = b.dataset.tf; A.store.set('m.an.tf', self.tf); self.pintaSel(); self.carrega(); });
       A.lib('lightweight-charts.standalone.production.js', 'LightweightCharts').then(function (ok) {
         if (tela !== self) return;
@@ -637,6 +637,7 @@
         grid: { vertLines: { color: T.line }, horzLines: { color: T.line } }, rightPriceScale: { borderColor: T.line },
         timeScale: { timeVisible: true, borderColor: T.line, tickMarkFormatter: L.tick }, handleScroll: { vertTouchDrag: false }, crosshair: { mode: 1 } });
       this.v = this.ch.addCandlestickSeries({ upColor: T.pos, downColor: T.neg, borderVisible: false, wickUpColor: T.pos, wickDownColor: T.neg });
+      this.pos = A.posNoGrafico(this.ch, this.v);
       this.e20 = this.ch.addLineSeries({ color: T.acc, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
       this.e50 = this.ch.addLineSeries({ color: T.warn, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
       this.ro = new ResizeObserver(function () { if (self.ch && el.clientWidth) self.ch.applyOptions({ width: el.clientWidth }); }); this.ro.observe(el);
@@ -651,13 +652,17 @@
         var c = r[0] || [], an = r[1] || {};
         $('an-msg').hidden = !!c.length; if (!c.length) $('an-msg').textContent = 'sem velas';
         if (c.length) { var pr = self.prec = F.pxCasas(c[c.length - 1].close); self.v.applyOptions({ priceFormat: { type: 'price', precision: pr, minMove: Math.pow(10, -pr) } }); }
-        self.v.setData(c); self.e20.setData(an.ema20 || []); self.e50.setData(an.ema50 || []);
-        if (!silencioso) self.ch.timeScale().fitContent();
+        /* a EMA vem com mais passado que as velas: sem o corte ela espremia as velas para a direita */
+        var t0 = c.length ? c[0].time : 0, corta = function (l) { return (l || []).filter(function (x) { return x.time >= t0; }); };
+        self.v.setData(c); self.e20.setData(corta(an.ema20)); self.e50.setData(corta(an.ema50));
+        self.c = c; self.posicao(A.estado || {});
+        if (!silencioso) self.pos.encaixa();
         var ult = c[c.length - 1], pri = c[0];
         $('an-px').innerHTML = ult ? F.px(ult.close) + ' <span class="' + F.cls(ult.close - pri.close) + '">' + F.pct((ult.close / pri.close - 1) * 100, 1) + '</span>' : '';
         self.leitura(an);
       } catch (err) { if (tela === self && meu === self.seq) { $('an-msg').hidden = false; $('an-msg').textContent = 'não consegui ler o /candles (' + A.erroTxt(err) + ')'; } }
     },
+    posicao: function (e) { if (this.ch && this.pos) this.pos.set((e.posicoes || []).filter(function (p) { return p.ativo === this.ativo; }, this), this.c, e); },
     leitura: function (an) {
       var e = A.estado || {}, sn = an.snapshot || {}, adxMin = +((e.config || {}).adx_min) || 25, h = '';
       if (an.leitura) h += '<p class="note" style="font-size:13px;color:var(--txt)">' + esc(F.decBR(an.leitura)) + '</p>';
@@ -671,6 +676,7 @@
     },
     update: function (e) {
       if (!$('an-rel')) return;
+      this.posicao(e);
       var a = this.ativo, sg = (e.pendentes || []).filter(function (s) { return s.ativo === a; }), ps = (e.posicoes || []).filter(function (p) { return p.ativo === a; });
       $('an-rel').innerHTML = (ps.length ? '<div class="m-sec"><h5>Posição neste par</h5></div>' + ps.map(posItem).join('') : '') + (sg.length ? '<div class="m-sec"><h5>Sinal neste par</h5></div>' + sg.map(function (s) { return sigItem(s, e); }).join('') : '');
     }

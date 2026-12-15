@@ -82,7 +82,7 @@
       '<div class="foot">24 h, ATR(14) e tendência (EMA 20 × 50) calculados aqui sobre o /candles da Binance Futures · convicção = nota do sinal na fila (sem sinal, o motor não pontua)</div></section>' +
     '<section class="row-ch">' +
       '<article class="card"><div class="card-head"><h2 class="h2">Gráfico <span class="mono txt2" style="font-size:12px;font-weight:400" id="an-ch-t"></span></h2><div class="seg" id="an-tf" role="group" aria-label="Tempo gráfico"><button type="button" data-tf="1h" aria-pressed="true">1h</button><button type="button" data-tf="4h" aria-pressed="false">4h</button><button type="button" data-tf="1d" aria-pressed="false">1d</button></div></div>' +
-        '<div class="ind" id="an-ind"><button type="button" data-ind="ema" aria-pressed="true" style="--c:var(--accent)"><i></i>EMA 20/50</button><button type="button" data-ind="bb" aria-pressed="true" style="--c:var(--txt2)"><i></i>Bollinger</button><button type="button" data-ind="don" aria-pressed="false" style="--c:var(--info)"><i></i>Donchian 20</button><button type="button" data-ind="rsi" aria-pressed="true" style="--c:var(--warn)"><i></i>RSI 14</button><button type="button" disabled title="o /candles não traz volume"><i></i>volume · sem dado</button></div>' +
+        '<div class="ind" id="an-ind"><button type="button" data-ind="ema" aria-pressed="true" style="--c:var(--accent)"><i></i>EMA 20/50</button><button type="button" data-ind="bb" aria-pressed="true" style="--c:var(--txt2)"><i></i>Bollinger</button><button type="button" data-ind="don" aria-pressed="false" style="--c:var(--info)"><i></i>Donchian 20</button><button type="button" data-ind="rsi" aria-pressed="true" style="--c:var(--warn)"><i></i>RSI 14</button><button type="button" data-ind="pos" aria-pressed="true" style="--c:var(--pos)"><i></i>Posição</button><button type="button" disabled title="o /candles não traz volume"><i></i>volume · sem dado</button></div>' +
         '<div class="chart" id="an-chart"><div class="chart-msg" id="an-msg">carregando…</div></div><div class="chart-rsi" id="an-rsi"></div>' +
         '<div class="foot">EMA e Bollinger vêm do /analise, o mesmo cálculo do motor (indicadores.py): o que você vê é o que o Apollo vê. Donchian e RSI são calculados nesta tela.</div></article>' +
       '<aside class="card" id="an-at"><div class="skel"></div></aside>' +
@@ -157,6 +157,7 @@
     S.ch = LightweightCharts.createChart(el, opts(el, T, el.clientHeight || 380, function (v) { return F.fix(v, S && S.prec != null ? S.prec : F.pxCasas(v)); }));
     S.v = S.ch.addCandlestickSeries({ upColor: T.pos, downColor: T.neg, borderVisible: false, wickUpColor: T.pos, wickDownColor: T.neg });
     var ln = function (c, w, st) { return S.ch.addLineSeries({ color: c, lineWidth: w, lineStyle: st || 0, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }); };
+    S.pos = A.posNoGrafico(S.ch, S.v);
     S.ser = { e20: ln(T.acc, 2), e50: ln(T.warn, 2), bu: ln(T.txt2, 1), bm: ln(T.txt2, 1, 2), bl: ln(T.txt2, 1), du: ln(T.info, 1, 1), dl: ln(T.info, 1, 1) };
     S.chR = LightweightCharts.createChart(er, Object.assign(opts(er, T, er.clientHeight || 110, F.f1), { timeScale: { visible: false, borderColor: T.line } }));
     S.rsi = S.chR.addLineSeries({ color: T.warn, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: true });
@@ -171,6 +172,7 @@
     S.v.applyOptions({ upColor: T.pos, downColor: T.neg, wickUpColor: T.pos, wickDownColor: T.neg });
     S.ser.e20.applyOptions({ color: T.acc }); S.ser.e50.applyOptions({ color: T.warn }); ['bu', 'bm', 'bl'].forEach(function (k) { S.ser[k].applyOptions({ color: T.txt2 }); });
     ['du', 'dl'].forEach(function (k) { S.ser[k].applyOptions({ color: T.info }); }); S.rsi.applyOptions({ color: T.warn });
+    posicao();
   }
   async function grafico() {
     if (!S.ch) return;
@@ -182,9 +184,10 @@
       var c = r[0] || [], an = r[1]; S.c = c; S.an = an;
       $('an-msg').hidden = !!c.length; if (!c.length) $('an-msg').textContent = 'sem velas';
       if (c.length) { var pr = S.prec = F.pxCasas(c[c.length - 1].close); S.v.applyOptions({ priceFormat: { type: 'price', precision: pr, minMove: Math.pow(10, -pr) } }); }
-      S.v.setData(c); camadas(); S.ch.timeScale().fitContent(); painel();
+      S.v.setData(c); camadas(); S.pos.encaixa(); painel();
     } catch (err) { if (S && meu === S.seq) { $('an-msg').hidden = false; $('an-msg').textContent = 'não consegui ler o /candles (' + A.erroTxt(err) + ')'; } }
   }
+  function posicao() { if (S && S.pos) { var e = S.estado || {}; S.pos.set(S.ind.pos ? (e.posicoes || []).filter(function (p) { return p.ativo === S.ativo; }) : [], S.c, e); } }
   function camadas() {
     var an = S.an || {}, c = S.c || [], i = S.ind;
     S.ser.e20.setData(i.ema && an.ema20 ? an.ema20 : []); S.ser.e50.setData(i.ema && an.ema50 ? an.ema50 : []);
@@ -192,6 +195,7 @@
     var u = [], l = [];
     if (i.don) for (var k = 19; k < c.length; k++) { var hi = -Infinity, lo = Infinity; for (var j = k - 19; j <= k; j++) { hi = Math.max(hi, c[j].high); lo = Math.min(lo, c[j].low); } u.push({ time: c[k].time, value: hi }); l.push({ time: c[k].time, value: lo }); }
     S.ser.du.setData(u); S.ser.dl.setData(l);
+    posicao();
     $('an-rsi').hidden = !i.rsi; S.rsi.setData(i.rsi ? rsiSerie(c, 14) : []);
     if (i.rsi && S.chR) { S.chR.applyOptions({ width: $('an-rsi').clientWidth }); var r = S.ch.timeScale().getVisibleLogicalRange(); if (r) S.chR.timeScale().setVisibleLogicalRange(r); }
   }
@@ -297,7 +301,7 @@
   }
 
   function seleciona(a) {
-    if (!a || a === S.ativo) return; S.ativo = a; S.sm = null; S.bk = null; A.store.set('pulse.analise.par', a);
+    if (!a || a === S.ativo) return; S.ativo = a; S.sm = null; S.bk = null; S.c = []; A.store.set('pulse.analise.par', a);
     tabela(); painel(); grafico(); extras(); radarTabela();
     if (window.innerWidth < 1100) $('an-chart').scrollIntoView({ behavior: A.RM ? 'auto' : 'smooth', block: 'start' });
   }
@@ -309,14 +313,14 @@
       tabela(); painel(); grafico(); extras(); precos(); varre(); mercado(); radar();
       return;
     }
-    tabela(); painel();
+    tabela(); painel(); posicao();
   }
 
   window.PULSE_VIEWS = window.PULSE_VIEWS || {};
   window.PULSE_VIEWS.analise = {
     id: 'analise', titulo: 'Análise', html: html,
     init: function (root) {
-      S = { root: root, estado: null, lin: {}, f: {}, sort: 'cv', dir: 1, tf: '1h', ind: { ema: true, bb: true, don: false, rsi: true }, timers: [], offs: [], seq: 0, c: [] };
+      S = { root: root, estado: null, lin: {}, f: {}, sort: 'cv', dir: 1, tf: '1h', ind: { ema: true, bb: true, don: false, rsi: true, pos: true }, timers: [], offs: [], seq: 0, c: [] };
       var me = S;
       A.lib('lightweight-charts.standalone.production.js', 'LightweightCharts').then(function (ok) { if (S !== me) return; if (!ok) { $('an-msg').textContent = 'a biblioteca do gráfico não carregou (web/vendor)'; return; } monta(); if (S.ativo) grafico(); });
       S.offs.push(A.on('estado', render), A.on('paleta', recolore));
