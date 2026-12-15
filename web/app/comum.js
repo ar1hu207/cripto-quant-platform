@@ -110,6 +110,32 @@
     }).join('') + '<span class="tot">' + (al.semAlvo ? 'alvos somam' : 'se bater todos') + ' <b class="' + F.cls(al.total) + '">' + F.money(al.total) + '</b>' + (al.semAlvo ? ' <i>+ ' + F.f0(al.semAlvo) + '% sem alvo</i>' : '') + '</span></div>';
   };
 
+  /* ================= tela da posição: o que ela diz, para as duas casas =================
+     O celular a mostra numa tela (#pos/<id>) e o computador numa janela (casca.js, detalhePosicao). Cada linha é
+     [rótulo, explicação, valor em HTML]; quem desenha a linha é a casa. Todo valor passa por F.* ou é texto fixo. */
+  A.posicao = function (p, e) {
+    e = e || A.estado || {}; var cfg = e.config || {}, al = A.alvos(p, e);
+    var roe = p.valor_reais ? p.pnl / p.valor_reais * 100 : 0, rAgora = p.risco_abertura ? p.pnl / p.risco_abertura : null;
+    var mov = p.stop_abertura != null && Math.abs(p.stop - p.stop_abertura) > 1e-12;
+    var dStop = p.preco_atual ? (p.stop - p.preco_atual) / p.preco_atual * 100 : 0;
+    var taxaE = p.taxa_entrada != null ? (Math.abs(p.taxa_entrada - (parseFloat(cfg.taxa_maker) || -1)) < 1e-12 ? 'maker ' : 'taker ') + F.fix(p.taxa_entrada * 100, 3) + '%' : 'taker ' + F.fix((parseFloat(cfg.taxa_por_lado) || 0) * 100, 3) + '% (a mercado)';
+    var din = function (v) { return '<b class="' + F.cls(v) + '">' + F.money(v) + '</b>'; };
+    return {
+      resumo: F.pct(roe, 1) + ' ROE' + (rAgora != null ? ' · ' + F.r(rAgora) : '') + ' · há ' + A.idade(p.aberto_em),
+      dados: [
+        ['Entrada', '', F.px(p.entrada)], ['Atual', '', F.px(p.preco_atual)],
+        ['Stop', mov ? 'movido pelo trailing · era ' + F.px(p.stop_abertura) : '', '<span class="neg">' + F.px(p.stop) + '</span> · ' + F.pct(dStop, 2)],
+        ['Risco na abertura', 'até o stop original, com taxa', p.risco_abertura ? F.brl(p.risco_abertura) : '—'],
+        ['Margem · nocional', '', F.brl(p.valor_reais) + ' · ' + F.brl(p.valor_reais * p.alavancagem)],
+        ['Taxa de entrada', '', taxaE], ['Convicção na entrada', '', p.conviccao != null ? F.f0(p.conviccao) : '—'],
+        ['Aberta em', '', A.ddmm(p.aberto_em) + ' ' + A.hhmm(p.aberto_em)]],
+      alvos: al ? al.itens.map(function (o) {
+        return ['TP' + o.n + ' · ' + F.px(o.preco), (o.pulado ? 'menor que um lote, sem ordem própria' : (o.feito ? 'vendeu ' : 'vende ') + F.f0(o.pct) + '%') + ' · ' + F.f1(o.r) + 'R' + (o.fonte === 'estrutura' ? ' · estrutura' : ''),
+          o.pulado ? '—' : din(o.lucro) + (o.feito ? ' · feito' : '')];
+      }).concat([[al.semAlvo ? 'Soma dos alvos' : 'Se bater todos', (al.semAlvo ? F.f0(al.semAlvo) + '% segue sem alvo, no trailing · ' : '') + 'já com taxa, sem funding', din(al.total)]]) : []
+    };
+  };
+
   /* status do sinal: o MESMO julgamento do clássico (statusEntrada), lógica intocada */
   A.statusEntrada = function (s, pa) {
     if (!pa) return { txt: 'aguardando preço ao vivo', cls: 'neutro' };

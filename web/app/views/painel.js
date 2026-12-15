@@ -101,6 +101,7 @@
   '.v-painel .sig-why{font-size:12.5px;color:var(--txt2);margin-top:8px}' +
   '.v-painel .sig-act{display:flex;gap:8px;margin-top:10px}' +
   '.v-painel .saida td{white-space:normal;font-size:11.5px;color:var(--warn);padding-top:0}' +
+  '.v-painel tr[data-pos]{cursor:pointer} .v-painel .pos-ab{background:none;border:0;padding:0;color:inherit;font:inherit;text-align:left;cursor:pointer} .v-painel .pos-ab .sub{font-weight:400;color:var(--txt2);text-decoration:underline;text-underline-offset:2px}' +
   /* a tabela rola de lado em tela média: sem este limite a linha dos alvos usava a largura dela e o total saía da vista */
   '.v-painel #pn-pos .tablewrap{container-type:inline-size} .v-painel #pn-pos .tablewrap .alvos{max-width:calc(100cqw - 16px)}' +
   '.v-painel .ord{display:grid;gap:10px}' +
@@ -493,7 +494,7 @@
           '<dl class="pc-kv"><div><dt>entrada</dt><dd>' + F.px(p.entrada) + '</dd></div><div><dt>atual</dt><dd>' + F.px(p.preco_atual) + '</dd></div><div><dt>stop' + (mov ? ' · trailing' : '') + '</dt><dd class="neg">' + F.px(p.stop) + '</dd></div>' +
           '<div><dt>margem</dt><dd>' + F.brl(p.valor_reais) + '</dd></div><div><dt>idade</dt><dd>' + A.idade(p.aberto_em) + '</dd></div><div><dt>evolução</dt><dd>' + A.spark(S.pnlHist[p.id]) + '</dd></div></dl>' +
           A.alvosHtml(p, e) + (sd && sd.acao ? '<div class="pc-saida">' + A.esc(sd.acao) + '</div>' : '') +
-          '<button type="button" class="btn danger sm" data-fechar="' + A.esc(p.id) + '">Fechar a mercado</button></div>';
+          '<button type="button" class="btn ghost sm" data-pos="' + A.esc(p.id) + '">Ver detalhes</button><button type="button" class="btn danger sm" data-fechar="' + A.esc(p.id) + '">Fechar a mercado</button></div>';
       }).join('') + '</div>';
       return;
     }
@@ -501,12 +502,12 @@
       l.map(function (p) {
         var roe = p.valor_reais ? p.pnl / p.valor_reais * 100 : 0, sd = S.saidas[p.id];
         var mov = p.stop_abertura != null && Math.abs(p.stop - p.stop_abertura) > 1e-12;
-        return '<tr><td class="mono strong">' + A.esc(F.par(p.ativo)) + '</td><td><span class="chip ' + (p.direcao === 'LONG' ? 'long' : 'short') + '">' + A.esc(p.direcao) + '</span></td><td class="mono">' + A.esc(p.alavancagem) + 'x</td>' +
+        return '<tr data-pos="' + A.esc(p.id) + '"><td class="mono strong"><button type="button" class="pos-ab" data-pos="' + A.esc(p.id) + '">' + A.esc(F.par(p.ativo)) + '<span class="sub">detalhes</span></button></td><td><span class="chip ' + (p.direcao === 'LONG' ? 'long' : 'short') + '">' + A.esc(p.direcao) + '</span></td><td class="mono">' + A.esc(p.alavancagem) + 'x</td>' +
           '<td class="mono num">' + F.px(p.entrada) + '</td><td class="mono num">' + F.px(p.preco_atual) + '</td>' +
           '<td class="mono num ' + F.cls(p.pnl) + '">' + F.money(p.pnl) + ' · ' + F.pct(roe, 1) + '</td>' +
           '<td class="mono num">' + F.px(p.stop) + (mov ? '<span class="sub">movido pelo trailing</span>' : '') + '</td><td class="mono">' + A.idade(p.aberto_em) + '</td>' +
           '<td>' + A.spark(S.pnlHist[p.id]) + '</td><td><button type="button" class="btn danger sm" data-fechar="' + A.esc(p.id) + '">Fechar</button></td></tr>' +
-          (p.tps ? '<tr class="saida"><td colspan="10">' + A.alvosHtml(p, e) + '</td></tr>' : '') +
+          (p.tps ? '<tr class="saida" data-pos="' + A.esc(p.id) + '"><td colspan="10">' + A.alvosHtml(p, e) + '</td></tr>' : '') +
           (sd && sd.acao ? '<tr class="saida"><td colspan="10">' + A.esc(sd.acao) + '</td></tr>' : '');
       }).join('') + '</tbody></table></div>';
   }
@@ -674,11 +675,13 @@
       var cells = $('pn-dd'); cells.addEventListener('mouseover', ddTip); cells.addEventListener('focusin', ddTip);
       cells.addEventListener('mouseleave', function () { $('pn-dd-tip').hidden = true; }); cells.addEventListener('focusout', function () { var t = $('pn-dd-tip'); if (t) t.hidden = true; });
       root.addEventListener('click', function (ev) {
-        var t = ev.target.closest('button'); if (!t || !S) return;
+        /* a linha inteira da posição abre o detalhe; o botão de dentro dela (Fechar) ganha da linha */
+        var t = ev.target.closest('button') || ev.target.closest('tr[data-pos]'); if (!t || !S) return;
         var e = S.estado || {};
         if (t.dataset.conf) { var s = (e.pendentes || []).find(function (x) { return String(x.id) === t.dataset.conf; }); if (s) A.operarSinal(s); }
         else if (t.dataset.pular) { var s2 = (e.pendentes || []).find(function (x) { return String(x.id) === t.dataset.pular; }); if (s2) A.pularSinal(s2); }
         else if (t.dataset.fechar) { var p = (e.posicoes || []).find(function (x) { return String(x.id) === t.dataset.fechar; }); if (p) A.fecharPosicao(p); }
+        else if (t.dataset.pos) { var pd = (e.posicoes || []).find(function (x) { return String(x.id) === t.dataset.pos; }); if (pd) A.detalhePosicao(pd, S.saidas[pd.id]); }
         else if (t.id === 'pn-auto') toggleAuto();
         else if (t.id === 'pn-panico') A.panico();
       });

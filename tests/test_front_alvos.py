@@ -146,3 +146,22 @@ def test_a_conta_mora_so_no_comum_e_as_duas_casas_a_usam():
         assert not re.search(r"JSON\.parse\(p\.tps", js), f"{partes} le o plano por conta propria"
     for html in ("index.html", "m.html"):
         assert ".alvos{" in _ler(WEB, html), html
+
+
+def test_o_detalhe_da_posicao_e_o_mesmo_no_computador_e_no_celular():
+    """O celular tinha a tela e o computador nao. O conteudo mora no comum (`A.posicao`): com uma
+    copia em cada casa, a proxima linha nova nasceria so num lado, que foi como isto comecou."""
+    assert "A.posicao = function" in _ler(WEB, "app", "comum.js")
+    for partes in (("casca.js",), ("m", "app.js")):
+        js = _ler(WEB, "app", *partes)
+        assert "A.posicao(" in js, partes
+        assert "Risco na abertura" not in js, f"{partes} voltou a montar as linhas por conta propria"
+    for view in ("painel.js", "operar.js"):                  # as duas telas do computador que listam posicao
+        js = _ler(WEB, "app", "views", view)
+        assert "A.detalhePosicao(" in js and "Ver detalhes" in js, view
+
+
+def test_fechar_pelo_detalhe_ainda_pede_confirmacao():
+    """A janela de detalhe nao manda /fechar: ela chama o `fecharPosicao`, que confirma."""
+    m = re.search(r"async function detalhePosicao\(.*?\n  \}\n", _ler(WEB, "app", "casca.js"), re.S)
+    assert m and "/fechar" not in m.group(0) and "fecharPosicao(vivo)" in m.group(0)

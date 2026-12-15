@@ -453,30 +453,17 @@
       var p = (e.posicoes || []).filter(function (x) { return x.id === this.id; }, this)[0];
       this.p = p; $('ps-fechar').hidden = !p;
       if (!p) { $('ps-corpo').innerHTML = '<div class="empty">Esta posição não está mais aberta. O resultado dela está no <a class="acc-t" href="#diario">diário</a>.</div>'; return; }
-      var cfg = e.config || {}, roe = p.valor_reais ? p.pnl / p.valor_reais * 100 : 0, sd = M.saidas[p.id];
-      var mov = p.stop_abertura != null && Math.abs(p.stop - p.stop_abertura) > 1e-12;
-      var dStop = p.preco_atual ? (p.stop - p.preco_atual) / p.preco_atual * 100 : 0, rAgora = p.risco_abertura ? p.pnl / p.risco_abertura : null;
-      var taxaE = p.taxa_entrada != null ? (Math.abs(p.taxa_entrada - (parseFloat(cfg.taxa_maker) || -1)) < 1e-12 ? 'maker ' : 'taker ') + F.fix(p.taxa_entrada * 100, 3) + '%' : 'taker ' + F.fix((parseFloat(cfg.taxa_por_lado) || 0) * 100, 3) + '% (a mercado)';
+      var sd = M.saidas[p.id], D = A.posicao(p, e), linha = function (l) { return row(l[0] + (l[1] ? '<small>' + l[1] + '</small>' : ''), l[2]); };
       $('ps-t').textContent = F.par(p.ativo);
-      var al = A.alvos(p, e);
       /* a classe vai DENTRO da que o A.spark já escreve: atributo duplicado o navegador descarta, e sem "spark" o path perde cor e vira um polígono preto */
       var spark = A.spark(M.pnlHist[p.id]).replace('<svg class="spark ', '<svg preserveAspectRatio="none" class="spark spark-g ').replace(/<circle[^>]*\/>/, '');
       $('ps-corpo').innerHTML =
         '<section class="m-hero" style="gap:2px"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">' + chipLado(p.direcao, p.alavancagem + 'x') + '<span class="kpi-lbl">P&amp;L aberto · marcado no último ciclo</span></div><div class="eq ' + F.cls(p.pnl) + '" style="font-size:34px">' + F.money(p.pnl) + '</div>' +
-        '<span class="mono txt2" style="font-size:12px">' + F.pct(roe, 1) + ' ROE' + (rAgora != null ? ' · ' + F.r(rAgora) : '') + ' · há ' + A.idade(p.aberto_em) + '</span>' + spark + '</section>' +
+        '<span class="mono txt2" style="font-size:12px">' + D.resumo + '</span>' + spark + '</section>' +
         (sd ? '<div class="aviso' + (sd.nivel === 'risco' ? '' : ' info') + '" style="' + (sd.nivel === 'risco' ? '' : 'color:var(--txt2);border-color:var(--line2);background:transparent') + '">' + esc(F.decBR(sd.acao)) + '</div>' : '') +
         '<section class="m-card" style="gap:0;padding:4px 14px">' +
-        row('Entrada', F.px(p.entrada)) + row('Atual', F.px(p.preco_atual)) +
-        row('Stop' + (mov ? '<small>movido pelo trailing · era ' + F.px(p.stop_abertura) + '</small>' : ''), '<span class="neg">' + F.px(p.stop) + '</span> · ' + F.pct(dStop, 2)) +
-        row('Risco na abertura<small>até o stop original, com taxa</small>', p.risco_abertura ? F.brl(p.risco_abertura) : '—') +
-        row('Margem · nocional', F.brl(p.valor_reais) + ' · ' + F.brl(p.valor_reais * p.alavancagem)) +
-        row('Taxa de entrada', taxaE) +
-        row('Convicção na entrada', p.conviccao != null ? F.f0(p.conviccao) : '—') +
-        row('Aberta em', A.ddmm(p.aberto_em) + ' ' + A.hhmm(p.aberto_em)) + '</section>' +
-        (al ? '<section class="m-card" style="gap:0;padding:4px 14px"><h5 style="padding:10px 0 2px">Alvos · quanto cada um tira</h5>' + al.itens.map(function (o) {
-          return row('TP' + o.n + ' · ' + F.px(o.preco) + '<small>' + (o.pulado ? 'menor que um lote, sem ordem própria' : (o.feito ? 'vendeu ' : 'vende ') + F.f0(o.pct) + '%') + ' · ' + F.f1(o.r) + 'R' + (o.fonte === 'estrutura' ? ' · estrutura' : '') + '</small>',
-            o.pulado ? '—' : '<b class="' + F.cls(o.lucro) + '">' + F.money(o.lucro) + '</b>' + (o.feito ? ' · feito' : ''));
-        }).join('') + row((al.semAlvo ? 'Soma dos alvos' : 'Se bater todos') + '<small>' + (al.semAlvo ? F.f0(al.semAlvo) + '% segue sem alvo, no trailing · ' : '') + 'já com taxa, sem funding</small>', '<b class="' + F.cls(al.total) + '">' + F.money(al.total) + '</b>') + '</section>' : '');
+        D.dados.map(linha).join('') + '</section>' +
+        (D.alvos.length ? '<section class="m-card" style="gap:0;padding:4px 14px"><h5 style="padding:10px 0 2px">Alvos · quanto cada um tira</h5>' + D.alvos.map(linha).join('') + '</section>' : '');
     }
   };
   function row(k, v) { return '<div class="m-row"><span class="k">' + k + '</span><span class="v">' + v + '</span></div>'; }
