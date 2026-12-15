@@ -310,7 +310,7 @@
       return '<div class="ps-item' + (p.ativo === S.ativo ? ' is-on' : '') + '"><div class="ps-top"><button type="button" class="mono strong" data-par="' + A.esc(p.ativo) + '" style="background:none;border:0;color:inherit;padding:0;cursor:pointer;font:inherit">' + A.esc(F.par(p.ativo)) + '</button><span class="chip ' + (p.direcao === 'LONG' ? 'long' : 'short') + '">' + A.esc(p.direcao) + '</span><span class="amt ' + F.cls(p.pnl) + '">' + F.money(p.pnl) + '</span></div>' +
         '<div class="ps-meta"><span>' + A.esc(p.alavancagem) + 'x · ' + A.idade(p.aberto_em) + '</span><span class="' + F.cls(roe) + '">' + F.pct(roe) + ' ROE</span><span>entrada ' + F.px(p.entrada) + '</span><span>stop <span class="neg">' + F.px(p.stop) + '</span></span><span>margem ' + F.brl(p.valor_reais) + '</span></div>' +
         A.alvosHtml(p, e) + (sd && sd.acao ? '<div class="ps-saida">' + A.esc(sd.acao) + '</div>' : '') +
-        '<div class="sg-act"><button type="button" class="btn danger sm" data-fechar="' + A.esc(p.id) + '">Fechar a mercado</button></div></div>';
+        '<div class="sg-act"><button type="button" class="btn ghost sm" data-pos="' + A.esc(p.id) + '">Ver detalhes</button><button type="button" class="btn danger sm" data-fechar="' + A.esc(p.id) + '">Fechar a mercado</button></div></div>';
     }).join('') : '<div class="empty">Nenhuma posição aberta.</div>';
   }
   function ordens(e) {
@@ -388,6 +388,7 @@
         else if (t.dataset.conf) { var s = acha(e.pendentes, t.dataset.conf); if (s) A.operarSinal(s); }
         else if (t.dataset.pular) { var s2 = acha(e.pendentes, t.dataset.pular); if (s2) A.pularSinal(s2); }
         else if (t.dataset.fechar) { var p = acha(e.posicoes, t.dataset.fechar); if (p) A.fecharPosicao(p); }
+        else if (t.dataset.pos) { var pd = acha(e.posicoes, t.dataset.pos); if (pd) A.detalhePosicao(pd, S.saidas[pd.id]); }
       });
       $('op-busca').addEventListener('input', function () { if (S) lista(); });
       S.timers.push(

@@ -58,7 +58,7 @@
 
   /* ================= diálogo de confirmação ================= */
   var dlgRes = null, dlgFoco = null;
-  /* dialogo({titulo, corpo (html), ok, perigo, digitar}) → Promise<boolean>. `digitar` exige a palavra
+  /* dialogo({titulo, corpo (html), ok, nao, okCls, perigo, digitar}) → Promise<boolean>. `digitar` exige a palavra
      exata antes de liberar o botão: é como o reset pede, e como o contrato do /reset já exige no corpo. */
   function dialogo(o) {
     if (dlgRes) dlgRes(false);
@@ -67,7 +67,7 @@
     box.className = 'dlg-box' + (o.perigo ? ' perigo' : '');
     box.innerHTML = '<h3 id="dlg-h">' + A.esc(o.titulo) + '</h3><div class="dlg-body">' + (o.corpo || '') +
       (o.digitar ? '<label class="fld"><span>Digite <b class="mono">' + A.esc(o.digitar) + '</b> para confirmar</span><input class="inp" id="dlg-in" autocomplete="off" spellcheck="false"></label>' : '') +
-      '</div><div class="dlg-acts"><button type="button" class="btn ghost" data-r="0">Cancelar</button><button type="button" class="btn ' + (o.perigo ? 'danger solid' : 'primary') + '" data-r="1"' + (o.digitar ? ' disabled' : '') + '>' + A.esc(o.ok || 'Confirmar') + '</button></div>';
+      '</div><div class="dlg-acts"><button type="button" class="btn ghost" data-r="0">' + A.esc(o.nao || 'Cancelar') + '</button><button type="button" class="btn ' + (o.perigo ? 'danger solid' : o.okCls || 'primary') + '" data-r="1"' + (o.digitar ? ' disabled' : '') + '>' + A.esc(o.ok || 'Confirmar') + '</button></div>';
     $('dlg').hidden = false;
     var okBtn = box.querySelector('[data-r="1"]'), inp = $('dlg-in');
     if (inp) { inp.addEventListener('input', function () { okBtn.disabled = inp.value.trim() !== o.digitar; }); setTimeout(function () { inp.focus(); }, 30); }
@@ -200,7 +200,29 @@
     try { var r = await A.api('/fechar', { id: p.id }); if (r.ok === false) { A.toast(r.erro, 'neg'); return; } A.toast(r.pnl == null ? 'Posição já estava fechada' : 'Posição fechada · P&L ' + F.money(r.pnl)); A.carregar(); }
     catch (err) { A.toast('Erro: ' + A.erroTxt(err), 'neg'); }
   }
-  A.dialogo = dialogo; A.operarSinal = operarSinal; A.pularSinal = pularSinal; A.fecharPosicao = fecharPosicao;
+  /* Detalhe da posição: a tela #pos do celular, numa janela. O conteúdo é o mesmo (A.posicao, app/comum.js) e se
+     redesenha a cada retrato do backend enquanto a janela está aberta; se a posição fecha nesse meio tempo, a
+     janela diz isso em vez de congelar o último P&L. "Fechar a mercado" daqui ainda passa pela confirmação. */
+  async function detalhePosicao(p, sd) {
+    var id = p.id, vivo = p;
+    var linha = function (l) { return '<div class="r"><span>' + l[0] + (l[1] ? '<small>' + l[1] + '</small>' : '') + '</span><span>' + l[2] + '</span></div>'; };
+    function pinta(e) {
+      var el = $('pd'); if (!el) return;
+      vivo = (e.posicoes || []).find(function (x) { return x.id === id; }) || null;
+      $('dlg-box').querySelector('[data-r="1"]').disabled = !vivo;
+      if (!vivo) { el.innerHTML = '<div class="empty">Esta posição não está mais aberta. O resultado dela está no Journal do Painel.</div>'; return; }
+      var D = A.posicao(vivo, e);
+      el.innerHTML = '<div class="pd-topo"><span class="chip ' + (vivo.direcao === 'LONG' ? 'long' : 'short') + '">' + A.esc(vivo.direcao) + ' ' + A.esc(vivo.alavancagem) + 'x</span><b class="pd-pnl ' + F.cls(vivo.pnl) + '">' + F.money(vivo.pnl) + '</b><span class="mono">' + D.resumo + '</span></div>' +
+        (sd && sd.acao ? '<div class="aviso">' + A.esc(F.decBR(sd.acao)) + '</div>' : '') +
+        (D.alvos.length ? '<h4>Alvos · quanto cada um tira</h4><div class="prev pd">' + D.alvos.map(linha).join('') + '</div>' : '') +
+        '<h4>Posição</h4><div class="prev pd">' + D.dados.map(linha).join('') + '</div>';
+    }
+    var off = A.on('estado', pinta);
+    var ok = await dialogo({ titulo: F.par(p.ativo), corpo: '<div id="pd"></div>', nao: 'Voltar', ok: 'Fechar a mercado', okCls: 'danger', aoAbrir: function () { pinta(A.estado || { posicoes: [p] }); } });
+    off();
+    if (ok && vivo) fecharPosicao(vivo);
+  }
+  A.dialogo = dialogo; A.operarSinal = operarSinal; A.pularSinal = pularSinal; A.fecharPosicao = fecharPosicao; A.detalhePosicao = detalhePosicao;
   /* A.statusEntrada, A.spark e A.contar moram em app/comum.js (compartilhados com o app do celular) */
 
   /* ================= páginas em construção (texto do mock, só o que não é número) ================= */
