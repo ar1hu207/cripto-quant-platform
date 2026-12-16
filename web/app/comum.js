@@ -343,6 +343,49 @@
     }
   };
 
+  /* ================= [TP-6] 0x0 automático no caminho até o TP1: a chave rápida ================= */
+  /* Ligado, o bot leva o stop para a entrada quando o preço já andou a fração gravada (80% de fábrica) do
+     caminho até o TP1. É a MESMA chave do editor, pelo mesmo POST /config. Servidor sem a regra não manda a
+     chave no /estado: ali o botão fica apagado e diz por quê, em vez de gravar no vazio. */
+  A.zero = {
+    cfg: function (e) { return (e || A.estado || {}).config || {}; },
+    tem: function (e) { return A.zero.cfg(e).tp_zero_caminho != null; },
+    ligado: function (e) { return String(A.zero.cfg(e).tp_zero_caminho) === '1'; },
+    pct: function (e) { return F.f0((parseFloat(A.zero.cfg(e).tp_zero_caminho_frac) || 0.8) * 100) + '%'; },
+    /* a regra lê o TP1 do plano: com os alvos desligados ela não tem o que medir */
+    semAlvo: function (e) { return String(A.zero.cfg(e).tp_ativo) !== '1'; },
+    texto: function (e) {
+      if (!A.zero.tem(e)) return 'falta atualizar o servidor desta conta';
+      if (!A.zero.ligado(e)) return 'desligado · 0x0 só ' + (String(A.zero.cfg(e).tp_stop_entrada) === '1' ? 'depois do TP1' : 'pela sua mão');
+      return 'ligado · ' + (A.zero.semAlvo(e) ? 'sem efeito: os alvos (TP) estão desligados' : 'a ' + A.zero.pct(e) + ' do caminho até o TP1');
+    },
+    /* as posições em que a regra age já no próximo ciclo, para o dono saber antes de ligar */
+    agora: function (e) {
+      var fr = parseFloat(A.zero.cfg(e).tp_zero_caminho_frac) || 0.8;
+      return ((e || A.estado || {}).posicoes || []).filter(function (p) {
+        var n = null; try { n = p.tps ? JSON.parse(p.tps).niveis : null; } catch (x) {}
+        var d = p.direcao === 'LONG' ? 1 : -1, t = n && n[0] ? (n[0].preco - p.entrada) * d : 0;
+        return t > 0 && !A.stop0.feito(p) && (p.preco_atual - p.entrada) * d >= fr * t;
+      });
+    },
+    corpo: function (e) {
+      var nota = function (t) { return '<p class="note">' + t + '</p>'; }, l = A.zero.agora(e);
+      return nota('Quando o preço andar <b>' + A.zero.pct(e) + ' do caminho</b> entre a entrada e o TP1, o bot leva o stop para a entrada. Se voltar dali, a posição sai perto do zero, menos a taxa.') +
+        nota('É um seguro, não um ganho: no histórico custa um pouco por trade, porque às vezes tira você antes de o preço voltar a andar.') +
+        (A.zero.semAlvo(e) ? nota('<b class="warn">Os alvos (TP) estão desligados nesta conta:</b> sem TP1 a regra não faz nada.') : '') +
+        (l.length ? nota('<b class="warn">Já passaram do ponto:</b> ' + A.esc(l.map(function (p) { return F.par(p.ativo); }).join(', ')) + '. O stop delas vai à entrada no próximo ciclo, e não volta.') : '') +
+        (String(A.zero.cfg(e).auto_trade) === '1' ? nota('O risco dessas posições sai do teto, então o Apollo <b>pode abrir outra</b> no lugar.') : '') +
+        (A.modo() === 'binance' ? nota('<b class="neg">Conta real:</b> o bot troca a ordem de stop na Binance. Com o servidor desligado a regra não age.') : '');
+    },
+    /* true = gravou. O aviso sai daqui, igual nas duas casas */
+    gravar: async function (liga) {
+      try {
+        await A.api('/config', { tp_zero_caminho: liga ? '1' : '0' });
+        A.toast(liga ? '0x0 automático ligado: a ' + A.zero.pct() + ' do caminho até o TP1' : '0x0 automático desligado: o stop que já subiu fica onde está'); await A.carregar(); return true;
+      } catch (err) { A.toast('Recusado: ' + A.erroTxt(err), 'neg'); return false; }
+    }
+  };
+
   /* ================= pânico na conta em corretora ================= */
   /* [LIVE-6] O que o pânico NÃO resolveu, item por item. No papel só uma posição pode falhar ao fechar;
      na conta em corretora a falha pode ser uma posição, uma ordem que não cancelou ou a varredura da

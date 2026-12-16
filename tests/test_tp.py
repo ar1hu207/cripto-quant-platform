@@ -461,3 +461,94 @@ def test_tp5_o_ciclo_do_bot_nao_desfaz_o_stop_do_dono(cliente, sem_rede, monkeyp
     monkeypatch.setattr(simulador, "preco_ao_vivo", no_meio)
     simulador.atualizar()
     assert feito and _stop(pid)["stop"] == 100.0
+
+
+# ------------------------------------------------ [TP-6] stop no 0x0 antes do TP1, no caminho
+
+@pytest.fixture
+def zero_ligado(tp_ligado):
+    db.set_config("tp_zero_caminho", "1")
+    return tp_ligado
+
+
+def test_tp6_nasce_desligado_e_o_catalogo_limita_a_fracao():
+    import api
+    assert db.CONFIG_PADRAO["tp_zero_caminho"] == "0" and db.CONFIG_PADRAO["tp_zero_caminho_frac"] == "0.8"
+    assert alvos.cfg_tp({"tp_ativo": "1"})["zero_caminho"] == 0.0
+    assert alvos.cfg_tp({"tp_ativo": "1", "tp_zero_caminho": "1"})["zero_caminho"] == 0.8
+    assert alvos.cfg_tp({"tp_ativo": "0", "tp_zero_caminho": "1"})["zero_caminho"] == 0.0     # sem TP1 nao ha caminho
+    assert api._validar_config("tp_zero_caminho", "1") == "1"
+    for ruim in ("0", "0.1", "1", "nan"):
+        with pytest.raises(Exception):
+            api._validar_config("tp_zero_caminho_frac", ruim)
+
+
+@pytest.mark.parametrize("direcao,preco,tp1,sim", [
+    ("SHORT", 96.0, 95.0, True), ("SHORT", 96.01, 95.0, False), ("SHORT", 104.0, 95.0, False),
+    ("LONG", 104.0, 105.0, True), ("LONG", 103.99, 105.0, False), ("LONG", 96.0, 105.0, False),
+    ("LONG", 110.0, 105.0, True),                      # alem do TP1 tambem conta
+    ("LONG", 96.0, 95.0, False),                       # alvo do lado errado nunca arma
+])
+def test_tp6_a_conta_do_caminho(direcao, preco, tp1, sim):
+    pos = {"direcao": direcao, "entrada": 100.0}
+    assert alvos.no_caminho(pos, preco, {"niveis": [{"preco": tp1}]}, 0.8) is sim
+    assert alvos.no_caminho(pos, preco, {"niveis": [{"preco": tp1}]}, 0.0) is False
+    assert alvos.no_caminho(pos, preco, {"niveis": []}, 0.8) is alvos.no_caminho(pos, preco, None, 0.8) is False
+
+
+def test_tp6_aos_80_do_caminho_o_stop_vai_a_entrada_e_a_volta_fecha_ali(zero_ligado):
+    """SHORT 100, TP1 95: o ponto e 96. Antes dele nada muda; nele o stop desce, o risco sai do teto,
+    e a volta custa so a taxa em vez do stop cheio (103)."""
+    pid = _pos(None, _plano())
+    zero_ligado(96.01)
+    simulador.atualizar()
+    assert _stop(pid) == {"status": "aberta", "stop": 103.0}
+    zero_ligado(96.0)
+    simulador.atualizar()
+    assert _stop(pid) == {"status": "aberta", "stop": 100.0}
+    assert simulador.guarda_risco()["risco_aberto_rs"] == 0
+    assert not _trades()                               # so o stop mexeu: nenhum alvo realizou
+    zero_ligado(97.5)
+    simulador.atualizar()                              # recuou do ponto: o stop nao volta
+    assert _stop(pid) == {"status": "aberta", "stop": 100.0}
+    zero_ligado(100.0)
+    simulador.atualizar()
+    t = _trades()
+    assert _stop(pid)["status"] == "fechada" and len(t) == 1 and t[0]["saida"] == 100.0
+    assert -0.02 * 1000.0 < t[0]["pnl_reais"] < 0
+
+
+def test_tp6_sem_a_chave_nada_muda(tp_ligado):
+    pid = _pos(None, _plano())
+    tp_ligado(95.5)
+    simulador.atualizar()
+    assert _stop(pid) == {"status": "aberta", "stop": 103.0}
+
+
+def test_tp6_nao_puxa_de_volta_o_stop_que_ja_passou_da_entrada(zero_ligado):
+    pid = _pos(None, _plano())
+    with db.conectar() as c:
+        c.execute("UPDATE posicoes SET stop=98.0 WHERE id=?", (pid,))
+    zero_ligado(95.5)
+    simulador.atualizar()
+    assert _stop(pid) == {"status": "aberta", "stop": 98.0}
+
+
+def test_tp6_a_fracao_vem_da_config(zero_ligado):
+    db.set_config("tp_zero_caminho_frac", "0.5")
+    pid = _pos(None, _plano())
+    zero_ligado(97.5)
+    simulador.atualizar()
+    assert _stop(pid)["stop"] == 100.0
+
+
+def test_tp6_o_plano_do_bot_conta_a_regra(banco):
+    import signal_engine
+    pos = {"direcao": "SHORT", "entrada": 100.0, "stop": 103.0, "stop_abertura": 103.0, "preco_atual": 99.0,
+           "tps": json.dumps(_plano())}
+    db.set_config("tp_ativo", "1")
+    assert "0x0" not in signal_engine._plano_do_bot(pos, db.get_config())[1]
+    db.set_config("tp_zero_caminho", "1")
+    assert "stop no 0x0 a 80% do caminho até o TP1" in signal_engine._plano_do_bot(pos, db.get_config())[1]
+    pos["stop"] = 100.0                                # ja esta la: nao promete de novo
+    assert "0x0" not in signal_engine._plano_do_bot(pos, db.get_config())[1]

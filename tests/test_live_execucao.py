@@ -919,6 +919,41 @@ def test_stop_na_entrada_depois_do_tp1(conta):
     assert len(st) == 1 and st[0]["gatilho"] == pytest.approx(100.0)
 
 
+def test_tp6_aos_80_do_caminho_o_stop_da_corretora_vai_a_entrada(conta):
+    """LONG 100, TP1 110: em 108 o stop novo entra LA e o antigo sai, uma vez so; os alvos ficam."""
+    db.set_config("tp_zero_caminho", "1", "teste")
+    pid, _ = _abrir(conta)
+    _com_plano(pid, [(110.0, 2.0, 0.5), (120.0, 4.0, 0.5)])
+    conta.preco["BTC/USDT"] = 107.9
+    simulador.atualizar()
+    antigo = _pos(pid)["stop_ext_id"]
+    assert _pos(pid)["stop"] == 95.0
+    conta.preco["BTC/USDT"] = 108.0
+    simulador.atualizar()
+    novo = _pos(pid)["stop_ext_id"]
+    assert _pos(pid)["stop"] == pytest.approx(100.0) and novo != antigo
+    for preco in (109.0, 103.0):                       # nao reenvia, e nao recua
+        conta.preco["BTC/USDT"] = preco
+        simulador.atualizar()
+    st = conta.abertas("STOP_MARKET")
+    assert [(o["id"], o["gatilho"]) for o in st] == [(novo, pytest.approx(100.0))]
+    assert len(conta.abertas("TAKE_PROFIT_MARKET")) == 2 and not _trades()
+
+
+def test_tp6_corretora_recusa_o_stop_novo_e_o_antigo_segue_valendo(conta):
+    db.set_config("tp_zero_caminho", "1", "teste")
+    pid, _ = _abrir(conta)
+    _com_plano(pid, [(110.0, 2.0, 0.5), (120.0, 4.0, 0.5)])
+    simulador.atualizar()
+    conta.falhar_uma["mover_stop"] = RuntimeError("sem rede")
+    conta.preco["BTC/USDT"] = 108.0
+    simulador.atualizar()
+    assert _pos(pid)["status"] == "aberta" and _pos(pid)["stop"] == 95.0
+    assert [o["gatilho"] for o in conta.abertas("STOP_MARKET")] == [95.0]
+    simulador.atualizar()                              # ainda no ponto: tenta de novo e entra
+    assert [o["gatilho"] for o in conta.abertas("STOP_MARKET")] == [pytest.approx(100.0)]
+
+
 def test_alvo_que_o_preco_ja_passou_realiza_a_mercado(conta):
     pid, _ = _abrir(conta)
     _com_plano(pid, [(110.0, 2.0, 0.5), (120.0, 4.0, 0.5)])

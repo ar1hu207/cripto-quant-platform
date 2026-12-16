@@ -649,6 +649,10 @@ CONFIG_CATALOGO = {
     "tp_resto_livre":       ("bool",),
     "tp_so_intactos":       ("bool",),          # [SR-2]
     "tp_stop_entrada":      ("bool",),          # [TP-3]
+    # [TP-6] A faixa é a que o T101 mediu (25% a 90%), com folga em cima. Abaixo de 25% o stop na
+    # entrada é ruído: mata o trade que ainda ia andar.
+    "tp_zero_caminho":      ("bool",),
+    "tp_zero_caminho_frac": ("float", 0.25, 0.95),
     "recupera_lacuna":      ("bool",),          # [NOITE-1]
     "recupera_lacuna_min":  ("float", 1.0, 1440.0),
     # [TD-1] filtro de lado pela tendência do diário (tendencia.py, T38)
@@ -1948,7 +1952,7 @@ MOTOR_CONFIG = (
     "auto_nota_modo", "tendencia_filtro", "risco_por_trade", "auto_lev_modo", "alavancagem_padrao",
     "auto_lev_max", "auto_max_valor_frac", "risco_aberto_max", "limite_perda_dia", "exec_modo",
     "exec_maker_off", "exec_ordem_ttl_s", "taxa_por_lado", "taxa_maker", "tp_ativo", "tp_min_r",
-    "tp_max_r", "tp_forca_min", "tp_resto_livre", "trailing_ativo", "trailing_arma_r",
+    "tp_max_r", "tp_forca_min", "tp_resto_livre", "tp_zero_caminho", "trailing_ativo", "trailing_arma_r",
     "trailing_dist_r", "sc_modo", "auto_rajada_max", "auto_esticado_modo", "auto_dvol_corte",
     "auto_agitacao_corte", "corretora")
 # Do último ciclo do auto-trader, só o que diz ONDE cada sinal parou (sem os detalhes das entradas).

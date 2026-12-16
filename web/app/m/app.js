@@ -230,6 +230,13 @@
     try { await A.filtro.gravar(!lig); A.toast(lig ? 'Filtro do diário desligado: o Apollo abre contra a tendência' : 'Filtro do diário ligado: só a favor da tendência', lig ? 'warn' : undefined); A.carregar(); }
     catch (err) { A.toast('Recusado: ' + A.erroTxt(err), 'neg'); if (tela && tela.update) tela.update(A.estado); }
   }
+  /* [TP-6] A chave rápida do 0x0 automático (regra, texto e gravação no app/comum.js, A.zero). Ligar mexe no
+     stop do que já está aberto e não tem volta: pede o arraste. Desligar só para de mexer nos próximos. */
+  async function alternaZero() {
+    var e = A.estado; if (!e || !A.zero.tem(e)) return; var lig = A.zero.ligado(e);
+    if ((lig || (await sheet({ titulo: 'Ligar o 0x0 automático', corpo: A.zero.corpo(e), slide: { txt: 'Arraste para ligar' } }))) && (await A.zero.gravar(!lig))) return;
+    if (tela && tela.update) tela.update(A.estado);
+  }
   function levTxt(cfg) { return cfg.auto_lev_modo === 'fixo' ? cfg.alavancagem_padrao + 'x fixa' : cfg.auto_lev_modo === 'risco' ? 'pela conta (' + cfg.auto_lev_min + '–' + cfg.auto_lev_max + 'x)' : 'por convicção (' + cfg.auto_lev_min + '–' + cfg.auto_lev_max + 'x)'; }
   async function trocaContaSheet() {
     /* [AB-2] três contas não cabem com o papel escrito dentro do botão: o botão leva o nome e o
@@ -570,7 +577,8 @@
     html: function () {
       return mh('Apollo') +
         '<section class="m-card" style="gap:0;padding:4px 14px"><div class="m-row"><span class="k" style="color:var(--txt)">Auto-trade<small id="a-st">—</small></span><button type="button" class="tgl" role="switch" aria-checked="false" aria-label="Auto-trade" id="a-tgl"><span class="sw-t"></span></button></div>' +
-        '<div class="m-row"><span class="k" style="color:var(--txt)">Filtro do diário<small id="a-fst">—</small></span><button type="button" class="tgl" role="switch" aria-checked="false" aria-label="Filtro do diário" id="a-ftg"><span class="sw-t"></span></button></div><div id="a-kv"></div></section>' +
+        '<div class="m-row"><span class="k" style="color:var(--txt)">Filtro do diário<small id="a-fst">—</small></span><button type="button" class="tgl" role="switch" aria-checked="false" aria-label="Filtro do diário" id="a-ftg"><span class="sw-t"></span></button></div>' +
+        '<div class="m-row"><span class="k" style="color:var(--txt)">0x0 automático<small id="a-zst">—</small></span><button type="button" class="tgl" role="switch" aria-checked="false" aria-label="0x0 automático" id="a-ztg" disabled><span class="sw-t"></span></button></div><div id="a-kv"></div></section>' +
         '<section class="m-card"><h5>Guardas</h5><div id="a-g"></div><div id="a-trava"></div><div id="a-risco"></div></section>' +
         '<div id="a-ord-w" hidden><div class="m-sec"><h5 id="a-ord-h">Ordens descansando</h5></div><div id="a-ord" style="display:grid;gap:8px;margin-top:8px"></div></div>' +
         '<section class="m-card"><h5>Pânico</h5><p class="note" id="a-pan-n"></p>' + slideHtml('Arraste para o pânico', true, 'a-pan') + '</section>' +
@@ -579,6 +587,7 @@
     init: function () {
       $('a-tgl').addEventListener('click', alternaAuto);
       $('a-ftg').addEventListener('click', alternaFiltro);
+      $('a-ztg').addEventListener('click', alternaZero);
       /* o cartão já mostra o que o pânico faz (o mesmo resumo do sheet do topo); o arraste aqui executa.
          Depois de feito, o knob volta para o começo em 2 s: a aba continua sendo a do pânico. */
       armaSlide($('a-pan'), async function () {
@@ -595,6 +604,7 @@
       $('a-ftg').setAttribute('aria-checked', fl ? 'true' : 'false');
       fs.textContent = fl ? 'ligado · só a favor da tendência' + (bar.length ? ' · segurou ' + bar.map(F.base).join(', ') : '') : 'DESLIGADO · abre contra a tendência';
       fs.style.color = fl ? '' : 'var(--warn)';
+      $('a-ztg').setAttribute('aria-checked', A.zero.ligado(e) ? 'true' : 'false'); $('a-ztg').disabled = !A.zero.tem(e); $('a-zst').textContent = A.zero.texto(e);
       $('a-kv').innerHTML = row('Execução', cfg.exec_modo === 'post_only' ? 'post-only' : 'mercado') + row('Risco por trade', F.f2((parseFloat(cfg.risco_por_trade) || 0) * 100) + '%') +
         row('Alavancagem', esc(levTxt(cfg))) + row('Convicção mínima', esc(cfg.auto_conviccao_min)) + row('Máx. posições', esc(cfg.auto_max_posicoes)) +
         row('Última ação', esc(F.decBR(ultimaAcao(e)))) + row('Ciclo do worker', h && h.ciclo_ha_s != null ? 'há ' + Math.round(h.ciclo_ha_s) + ' s' : '—');

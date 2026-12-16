@@ -252,6 +252,8 @@ def _plano_do_bot(pos, cfg):
                 partes.append("resto sem teto")          # [TP-2] o último alvo não é meta final
             elif i < len(niveis) - 1:
                 partes.append(f"meta final {niveis[-1]['r']:.1f}R")
+    if plano and tp["zero_caminho"] and stop_r is not None and stop_r < 0:      # [TP-6]
+        partes.append(f"stop no 0x0 a {tp['zero_caminho'] * 100:.0f}% do caminho até o TP1")
     if trail_on and str(cfg.get("trailing_unidade", "R")).strip() == "R" and r_agora is not None:
         arma = float(cfg.get("trailing_arma_r", 3) or 3)
         if stop_r is not None and stop_r >= 0:
