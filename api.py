@@ -2356,6 +2356,17 @@ def fechar(req: IdReq):
     return {"ok": True, "pnl": pnl}          # pnl=None => ja estava fechada (nao e erro)
 
 
+@app.post("/stop-entrada")
+def stop_entrada(req: IdReq):
+    """[TP-5] Leva o stop da posição para o preço de entrada. Só aperta, então a senha do painel
+    basta também na conta R (CLAUDE.md §2). `mudou=false`: já estava na entrada ou além dela."""
+    try:
+        r = simulador.stop_na_entrada(req.id)
+    except ValueError as e:                  # recusa do dominio nao e 500, como no /fechar
+        return {"ok": False, "erro": str(e)}
+    return {"ok": True, **r}
+
+
 @app.post("/scan")
 def scan_now():
     res, novos = signal_engine.scan()

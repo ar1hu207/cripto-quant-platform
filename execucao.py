@@ -695,7 +695,7 @@ def _materializar(c, o, ext):
 
 # ------------------------------------------------------------------------------ o stop
 
-def _garantir_stop(c, pos, gatilho, motivo_falha="sem-stop", forcar=False):
+def _garantir_stop(c, pos, gatilho, motivo_falha="sem-stop", forcar=False, a_pedido=False):
     """Põe na corretora um stop em `gatilho` para a quantidade ABERTA da posição, e só depois
     cancela o anterior (nunca há janela sem stop). Grava o número no banco depois de a
     corretora aceitar, nunca antes. Devolve True se a posição ficou protegida.
@@ -706,7 +706,11 @@ def _garantir_stop(c, pos, gatilho, motivo_falha="sem-stop", forcar=False):
     foi fechada.
 
     `forcar` é para quando o preço é o mesmo e o que mudou foi a QUANTIDADE (a posição cresceu
-    na corretora). Sem ele, pedir o stop que já está lá no mesmo preço não faz nada."""
+    na corretora). Sem ele, pedir o stop que já está lá no mesmo preço não faz nada.
+
+    `a_pedido` é o dono apertando o stop a mão (`stop_na_entrada`): se o preço atravessou o
+    gatilho no caminho e há um stop anterior de pé, o pedido é RECUSADO e o anterior fica. Quem
+    pediu para apertar o stop não pediu para fechar a mercado."""
     ativo, direcao = pos["ativo"], pos["direcao"]
     gatilho = c.preco_valido(ativo, gatilho)
     antigo = ({"id": pos["stop_ext_id"], "client_oid": pos.get("stop_coid"),
@@ -725,6 +729,9 @@ def _garantir_stop(c, pos, gatilho, motivo_falha="sem-stop", forcar=False):
             break
         except C.OrdemRecusada as e:
             if "-2021" in str(e):                   # o preço já passou do gatilho
+                if a_pedido and antigo:
+                    raise ValueError("o preço voltou à entrada antes de o stop entrar. O stop "
+                                     "anterior segue valendo na corretora.") from None
                 log(f"#{pos['id']} {ativo}: stop {gatilho} já atravessado; fechando a mercado", "error")
                 fechar(pos, "stop")
                 return False
@@ -1090,6 +1097,41 @@ def fechar(pos, motivo):
                              "o stop lá; tente fechar de novo.")
         _cancelar_condicionais(c, pos)
         return pnl
+
+
+def stop_na_entrada(pos):
+    """[TP-5] O dono leva o stop desta posição para a entrada. É para onde o
+    `simulador.stop_na_entrada` despacha quando a posição tem `corretora`.
+
+    A troca é a do trailing (`_garantir_stop`): o stop novo entra, depois o antigo sai, e o
+    livro só grava o que a corretora aceitou. Devolve {"stop", "mudou"}; recusa é ValueError."""
+    with _lock:
+        pos = _posicao(pos["id"])
+        if not pos:
+            raise ValueError("a posição não está mais aberta")
+        c, ativo, d = obter(), pos["ativo"], _d(pos["direcao"])
+        if _dry(c):
+            raise ValueError("a conta está em dry_run: nenhuma ordem é enviada, o stop não mudou")
+        try:
+            alvo = c.preco_valido(ativo, float(pos["entrada"]))
+            # sem `stop_ext_id` o stop do livro não está lá: segue e coloca
+            if pos["stop"] and pos.get("stop_ext_id") and (alvo - float(pos["stop"])) * d <= 0:
+                return {"stop": float(pos["stop"]), "mudou": False}
+            preco = c.marks([ativo]).get(ativo)
+        except Exception as e:
+            log(f"#{pos['id']} {ativo}: stop na entrada sem preço ({type(e).__name__}: {e})", "warning")
+            raise ValueError("a corretora não respondeu com o preço de agora. O stop não mudou.") from None
+        if not preco:
+            raise ValueError("a corretora não devolveu o preço de agora. O stop não mudou.")
+        simulador.recusa_stop_na_entrada(preco, alvo, d)
+        antes, id_antes = pos["stop"], pos.get("stop_ext_id")
+        if not _garantir_stop(c, pos, alvo, a_pedido=True):
+            raise ValueError("o stop não entrou e a posição estava sem stop na corretora: ela foi "
+                             "fechada a mercado. Confira no histórico.")
+        if pos.get("stop_ext_id") == id_antes:      # `_stop_falhou` com o anterior de pé
+            raise ValueError("a corretora não confirmou o stop novo. O anterior segue valendo lá.")
+        log(f"#{pos['id']} {ativo}: stop levado à entrada pelo dono ({antes} -> {pos['stop']})")
+        return {"stop": float(pos["stop"]), "mudou": True}
 
 
 # ------------------------------------------------------------------------------ o ciclo

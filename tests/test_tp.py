@@ -7,6 +7,7 @@ import pytest
 import alvos
 import db
 import simulador
+from tests.conftest import semear_posicao
 
 
 def _velas(precos):
@@ -401,3 +402,62 @@ def test_stop_ja_alem_da_entrada_nao_volta(tp_ligado):
     tp_ligado(94.0)
     simulador.atualizar()
     assert _stop(pid) == {"status": "aberta", "stop": 97.0}
+
+
+# ---------------------------------------------------------------- [TP-5] o dono leva o stop ao 0x0
+
+@pytest.fixture
+def cliente(banco):
+    from fastapi.testclient import TestClient
+    import api
+    return TestClient(api.app, client=("127.0.0.1", 5555))
+
+
+def test_tp5_o_dono_leva_o_stop_a_entrada_e_a_volta_fecha_ali(cliente, sem_rede):
+    """SHORT no lucro: o stop desce para a entrada sem esperar o TP1, o risco sai do teto, e se o
+    preco volta a posicao fecha na entrada em vez de no stop cheio."""
+    pid = semear_posicao(direcao="SHORT", entrada=100.0, stop=104.0)
+    assert simulador.guarda_risco()["risco_aberto_rs"] == pytest.approx(4.0)
+    sem_rede(96.0)
+    assert cliente.post("/stop-entrada", json={"id": pid}).json() == {"ok": True, "stop": 100.0, "mudou": True}
+    assert _stop(pid)["stop"] == 100.0 and simulador.guarda_risco()["risco_aberto_rs"] == 0.0
+    assert cliente.post("/stop-entrada", json={"id": pid}).json()["mudou"] is False
+    sem_rede(100.0)
+    simulador.atualizar()
+    assert [(t["saida"], t["ativo"]) for t in _trades()] == [(100.0, "BTC/USDT")]
+
+
+@pytest.mark.parametrize("direcao,stop,preco", [("LONG", 96.0, 100.0), ("LONG", 96.0, 98.0),
+                                                ("SHORT", 104.0, 100.5)])
+def test_tp5_fora_do_lucro_recusa_em_vez_de_fechar(cliente, sem_rede, direcao, stop, preco):
+    pid = semear_posicao(direcao=direcao, entrada=100.0, stop=stop)
+    sem_rede(preco)
+    j = cliente.post("/stop-entrada", json={"id": pid}).json()
+    assert j["ok"] is False and "não mudou" in j["erro"]
+    assert _stop(pid)["stop"] == stop and _trades() == []
+
+
+def test_tp5_posicao_fechada_e_recusada_e_o_trailing_nao_recua(cliente, sem_rede):
+    sem_rede(110.0)
+    pid = semear_posicao(entrada=100.0, stop=104.0)          # o trailing ja passou da entrada
+    assert cliente.post("/stop-entrada", json={"id": pid}).json() == {"ok": True, "stop": 104.0, "mudou": False}
+    simulador.fechar(pid, "manual")
+    j = cliente.post("/stop-entrada", json={"id": pid}).json()
+    assert j["ok"] is False and "não está mais aberta" in j["erro"]
+
+
+def test_tp5_o_ciclo_do_bot_nao_desfaz_o_stop_do_dono(cliente, sem_rede, monkeypatch):
+    """O worker le a posicao, vai a rede buscar preco, e grava o stop que tinha em memoria. Se o
+    dono clicou nesse meio, a gravacao devolvia o stop antigo e a tela dizia que tinha mudado."""
+    pid = semear_posicao(entrada=100.0, stop=95.0)
+    monkeypatch.setattr(simulador, "_precos_em_lote", lambda ativos: {})
+    feito = []
+
+    def no_meio(ativo):                         # 1a chamada = o ciclo; a 2a e a da propria rota
+        if not feito:
+            feito.append(1)
+            assert cliente.post("/stop-entrada", json={"id": pid}).json()["mudou"] is True
+        return 101.0
+    monkeypatch.setattr(simulador, "preco_ao_vivo", no_meio)
+    simulador.atualizar()
+    assert feito and _stop(pid)["stop"] == 100.0

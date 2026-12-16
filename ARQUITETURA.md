@@ -293,7 +293,7 @@ Sete tabelas, todas em `db.SCHEMA` (`db.py:14-46`):
 | Tabela | Linha | Papel | Notas de esquema |
 |---|---|---|---|
 | `sinais` | `db.py:15` | fila e histórico de oportunidades | `status`: `novo` \| `proposto` \| `confirmado` \| `pulado` \| `rejeitado_fluxo` \| `expirado`; colunas `vela_ms`/`fluxo_comprador`/`desfecho*` são a medição prospectiva do `Q-4` |
-| `posicoes` | `db.py:27` | posições abertas/fechadas | `stop` é reescrito pelo trailing a cada ciclo |
+| `posicoes` | `db.py:27` | posições abertas/fechadas | `stop` é reescrito pelo trailing a cada ciclo, e nunca por cima do que o dono mudou no meio dele ([TP-5]) |
 | `trades` | `db.py:32` | fechamentos (o histórico de pesquisa) | `+ stop`, `risco_inicial`, `funding` via `_migrar` |
 | `equity` | `db.py:37` | snapshot a cada 15 s | é o baseline da trava diária **e** a fonte do gráfico |
 | `config` | `db.py:39` | **os parâmetros vigentes** | chave/valor, tudo `TEXT` |
@@ -737,6 +737,12 @@ cancelado. `FINISHED` só é "executada" com `actualQty` > 0. O funding vem em j
 | Mensagem de erro do ccxt sai sem a URL assinada e sem o IP de saída antes de ir a log, `/status` e HTTP | `corretora.limpo` (no `_Cliente`) |
 | O banco da R tem backup próprio, conferido com `integrity_check` | `deploy/backup_banco.py` |
 | O DCA (simulação: soma unidades, não compra nada) não cria plano nem aporta nessa conta | `dca._so_no_papel` |
+
+**Stop no 0x0 a mão ([TP-5]).** `POST /stop-entrada {id}` leva o stop de uma posição para o preço de
+entrada, no papel e na corretora (`simulador.stop_na_entrada`, `execucao.stop_na_entrada`). Só aperta,
+então a senha do painel basta também na conta R. Fora do lucro é recusado, e se o preço atravessa a
+entrada durante o envio o stop anterior fica: diferente do trailing, o pedido nunca vira fechamento a
+mercado enquanto há um stop de pé. Posição com stop na entrada conta risco 0 no teto, então libera vaga.
 
 **Aproximações declaradas.** A alavancagem é truncada para inteiro. O trailing só reenvia o
 stop quando ele anda `corretora_trailing_passo_r` (0,1R). Com `noite_ativo`, entre `noite_inicio`

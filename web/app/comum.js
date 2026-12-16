@@ -224,7 +224,7 @@
   A.posicao = function (p, e) {
     e = e || A.estado || {}; var cfg = e.config || {}, al = A.alvos(p, e);
     var roe = p.valor_reais ? p.pnl / p.valor_reais * 100 : 0, rAgora = p.risco_abertura ? p.pnl / p.risco_abertura : null;
-    var mov = p.stop_abertura != null && Math.abs(p.stop - p.stop_abertura) > 1e-12;
+    var mov = A.stop0.origem(p);
     var dStop = p.preco_atual ? (p.stop - p.preco_atual) / p.preco_atual * 100 : 0;
     var taxaE = p.taxa_entrada != null ? (Math.abs(p.taxa_entrada - (parseFloat(cfg.taxa_maker) || -1)) < 1e-12 ? 'maker ' : 'taker ') + F.fix(p.taxa_entrada * 100, 3) + '%' : 'taker ' + F.fix((parseFloat(cfg.taxa_por_lado) || 0) * 100, 3) + '% (a mercado)';
     var din = function (v) { return '<b class="' + F.cls(v) + '">' + F.money(v) + '</b>'; };
@@ -232,7 +232,7 @@
       resumo: F.pct(roe, 1) + ' ROE' + (rAgora != null ? ' · ' + F.r(rAgora) : '') + ' · há ' + A.idade(p.aberto_em),
       dados: [
         ['Entrada', '', F.px(p.entrada)], ['Atual', '', F.px(p.preco_atual)],
-        ['Stop', mov ? 'movido pelo trailing · era ' + F.px(p.stop_abertura) : '', '<span class="neg">' + F.px(p.stop) + '</span> · ' + F.pct(dStop, 2)],
+        ['Stop', mov ? mov + ' · era ' + F.px(p.stop_abertura) : '', '<span class="neg">' + F.px(p.stop) + '</span> · ' + F.pct(dStop, 2)],
         ['Risco na abertura', 'até o stop original, com taxa', p.risco_abertura ? F.brl(p.risco_abertura) : '—'],
         ['Margem · nocional', '', F.brl(p.valor_reais) + ' · ' + F.brl(p.valor_reais * p.alavancagem)],
         ['Taxa de entrada', '', taxaE], ['Convicção na entrada', '', p.conviccao != null ? F.f0(p.conviccao) : '—'],
@@ -297,6 +297,50 @@
     /* os candidatos que o filtro segurou no último ciclo do auto (`contra_tendencia` do autotrader) */
     barrados: function (e) { var l = ((e || A.estado || {}).auto || {}).contra_tendencia; return Array.isArray(l) ? l : []; },
     gravar: function (liga) { return A.api('/config', { tendencia_filtro: liga ? 'd1' : 'off' }); }
+  };
+
+  /* ================= [TP-5] stop no 0x0, a mão ================= */
+  /* O dono leva o stop de UMA posição para a entrada, sem esperar o TP1. Só aperta: o backend recusa se
+     o preço não está no lucro, e não mexe se o stop já passou da entrada. A regra, o texto e a gravação
+     moram aqui porque as duas casas têm o botão; cada uma confirma do seu jeito (diálogo, arraste). */
+  A.stop0 = {
+    /* na entrada ou além dela. A folga de 5% do risco cobre o arredondamento do passo de preço da corretora */
+    feito: function (p) {
+      var d = p.direcao === 'LONG' ? 1 : -1, r = p.stop_abertura != null ? Math.abs(p.entrada - p.stop_abertura) : 0;
+      return !!p.stop && (p.entrada - p.stop) * d <= (r * 0.05 || p.entrada * 0.0005);
+    },
+    /* quanto o preço pode voltar, em %, até bater no stop novo. Negativa ou zero: não está no lucro */
+    folga: function (p) { return p.preco_atual ? (p.preco_atual - p.entrada) / p.preco_atual * 100 * (p.direcao === 'LONG' ? 1 : -1) : 0; },
+    /* '' quando não há o que apertar; apagado, com o motivo, quando a posição não está no lucro. `cls` é para a
+       tabela do Painel, onde ele vai embaixo do número do stop: um segundo botão ao lado do Fechar cobria colunas */
+    botao: function (p, cls) {
+      if (A.stop0.feito(p)) return '';
+      var ok = A.stop0.folga(p) > 0;
+      return '<button type="button" class="' + (cls || 'btn ghost sm') + '" data-stop0="' + A.esc(p.id) + '"' + (ok ? '' : ' disabled title="Só com a posição no lucro: agora o stop na entrada fecharia na hora"') + '>Stop no 0x0</button>';
+    },
+    /* como o stop chegou onde está, para as telas que mostram o stop ao lado do preço */
+    origem: function (p) {
+      if (p.stop_abertura == null || Math.abs(p.stop - p.stop_abertura) <= 1e-12) return '';
+      return A.stop0.feito(p) && Math.abs(p.stop - p.entrada) <= Math.abs(p.entrada - p.stop_abertura) * 0.05 ? 'no 0x0' : 'movido pelo trailing';
+    },
+    corpo: function (p, e) {
+      var cfg = (e || A.estado || {}).config || {}, f = A.stop0.folga(p), nota = function (t) { return '<p class="note">' + t + '</p>'; };
+      return '<div class="diff"><div><span>Stop</span><span>' + F.px(p.stop) + ' → <b>' + F.px(p.entrada) + '</b></span></div>' +
+        '<div><span>Preço agora</span><span>' + F.px(p.preco_atual) + '</span></div>' +
+        '<div><span>Folga até o stop novo</span><b class="' + (f < 1 ? 'warn' : '') + '">' + F.f2(f) + '%</b></div></div>' +
+        (f < 1 ? nota('<b class="warn">A folga é curta:</b> uma oscilação comum já tira você da posição.') : '') +
+        nota('Se o preço voltar à entrada, a posição fecha perto do zero, menos a taxa. Os alvos continuam. Não dá para afrouxar o stop depois.') +
+        (String(cfg.auto_trade) === '1' ? nota('O risco dela sai do teto, então o Apollo <b>pode abrir outra posição</b> no lugar.') : '') +
+        (A.modo() === 'binance' ? nota('<b class="neg">Conta real:</b> o bot troca a ordem de stop na Binance.') : '');
+    },
+    /* true = o stop está na entrada. Recusa e erro viram aviso na tela e devolvem false */
+    gravar: async function (p) {
+      try {
+        var r = await A.api('/stop-entrada', { id: p.id });
+        if (r.ok === false) { A.toast(r.erro, 'neg'); return false; }
+        A.toast(F.par(p.ativo) + (r.mudou ? ': stop no 0x0, em ' : ': o stop já estava em ') + F.px(r.stop)); A.carregar(); return true;
+      } catch (err) { A.toast(err.status === 404 ? 'O servidor desta conta ainda não tem o stop no 0x0: falta atualizar' : 'Erro: ' + A.erroTxt(err), 'neg'); return false; }
+    }
   };
 
   /* ================= pânico na conta em corretora ================= */

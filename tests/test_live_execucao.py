@@ -2621,3 +2621,78 @@ class TestDemoAoVivo:
             n = con.execute("SELECT COUNT(*) FROM fills").fetchone()[0]
         assert n >= 4                                              # 2 entradas + 2 saídas
         assert not [x for x in _pos() if x["status"] == "aberta"]
+
+
+# ---------------------------------------------------------------- [TP-5] o dono leva o stop ao 0x0
+
+def test_stop_0x0_troca_a_ordem_la_e_so_depois_grava(cliente, conta):
+    pid, _ = _abrir(conta)
+    antigo = _pos(pid)
+    conta.preco["BTC/USDT"] = 102.0
+    j = cliente.post("/stop-entrada", json={"id": pid}).json()
+    p = _pos(pid)
+    assert j == {"ok": True, "stop": antigo["entrada"], "mudou": True}
+    assert p["stop"] == antigo["entrada"] and p["stop_abertura"] == antigo["stop_abertura"]
+    viva, = conta.abertas("STOP_MARKET")
+    assert viva["id"] == p["stop_ext_id"] != antigo["stop_ext_id"]
+    assert viva["gatilho"] == antigo["entrada"] and viva["qty"] == p["qty"]
+    # pela troca do adapter, que poe o novo ANTES de tirar o antigo (test_corretora.py)
+    assert conta.chamadas.count("mover_stop") == 1 and "fechar_mercado" not in conta.chamadas
+    execucao.reconciliar()
+    assert _pos(pid)["stop"] == antigo["entrada"] and len(conta.abertas("STOP_MARKET")) == 1
+    # segundo clique: nada a apertar, nenhuma ordem nova
+    n = len(conta.ordens)
+    assert cliente.post("/stop-entrada", json={"id": pid}).json()["mudou"] is False
+    assert len(conta.ordens) == n
+
+
+@pytest.mark.parametrize("direcao,stop,preco", [("LONG", 95.0, 100.0), ("LONG", 95.0, 99.0),
+                                                ("SHORT", 105.0, 101.0)])
+def test_stop_0x0_fora_do_lucro_e_recusado_e_nada_vai_a_corretora(cliente, conta, direcao, stop, preco):
+    pid, _ = _abrir(conta, direcao=direcao, stop=stop)
+    antes, n = _pos(pid), len(conta.ordens)
+    conta.preco["BTC/USDT"] = preco
+    j = cliente.post("/stop-entrada", json={"id": pid}).json()
+    assert j["ok"] is False and "não mudou" in j["erro"]
+    assert _pos(pid) == antes and len(conta.ordens) == n
+
+
+def test_stop_0x0_atravessado_no_caminho_nao_fecha_a_posicao(cliente, conta):
+    """O preco volta a entrada entre a conferencia e o envio: a corretora recusa com -2021. No
+    trailing isso fecha a mercado; no pedido do dono, o stop anterior fica e ninguem fecha nada."""
+    pid, _ = _abrir(conta)
+    antes = _pos(pid)
+    conta.preco["BTC/USDT"] = 102.0
+    conta.falhar_uma["mover_stop"] = C.OrdemRecusada("binance -2021 Order would immediately trigger.")
+    j = cliente.post("/stop-entrada", json={"id": pid}).json()
+    assert j["ok"] is False and "anterior segue" in j["erro"]
+    assert _pos(pid) == {**antes, "stop_seq": _pos(pid)["stop_seq"]} and "BTC/USDT" in conta.pos
+    assert [o["id"] for o in conta.abertas("STOP_MARKET")] == [antes["stop_ext_id"]]
+
+
+def test_stop_0x0_que_a_corretora_nao_confirma_nao_diz_que_mudou(cliente, conta):
+    pid, _ = _abrir(conta)
+    antes = _pos(pid)
+    conta.preco["BTC/USDT"] = 102.0
+    conta.falhar["mover_stop"] = C.EnvioIncerto("timeout")
+    j = cliente.post("/stop-entrada", json={"id": pid}).json()
+    assert j["ok"] is False and "não confirmou" in j["erro"]
+    assert _pos(pid)["stop"] == antes["stop"] and len(conta.abertas("STOP_MARKET")) == 1
+    conta.falhar["marks"] = C.ErroCorretora("rede")
+    j = cliente.post("/stop-entrada", json={"id": pid}).json()
+    assert j["ok"] is False and "não mudou" in j["erro"]
+
+
+def test_stop_0x0_em_dry_run_diz_que_nada_foi_enviado(cliente, conta):
+    pid, _ = _abrir(conta)
+    conta.preco["BTC/USDT"], conta.dry_run = 102.0, True
+    j = cliente.post("/stop-entrada", json={"id": pid}).json()
+    assert j["ok"] is False and "dry_run" in j["erro"] and _pos(pid)["stop"] == 95.0
+
+
+def test_stop_0x0_nao_recua_o_que_o_trailing_ja_levou_ao_lucro(cliente, conta):
+    pid, _ = _abrir(conta)
+    conta.preco["BTC/USDT"] = 110.0
+    assert execucao._garantir_stop(conta, _pos(pid), 104.0)
+    assert cliente.post("/stop-entrada", json={"id": pid}).json() == {"ok": True, "stop": 104.0, "mudou": False}
+    assert _pos(pid)["stop"] == 104.0
