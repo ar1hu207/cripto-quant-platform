@@ -778,8 +778,10 @@ def _stop_falhou(c, pos, erro, motivo):
 def _stop_desejado(pos, preco, trail, tp, plano, passo_r):
     """O stop que a posição deveria ter AGORA, ou None se o que está lá serve.
 
-    As mesmas duas regras do papel, pelas mesmas funções: o trailing
-    (`simulador._trailing_novo_stop`) e o zero a zero depois do TP1 (`tp_stop_entrada`). É
+    As mesmas três regras do papel, pelas mesmas funções: o trailing
+    (`simulador._trailing_novo_stop`), o zero a zero depois do TP1 (`tp_stop_entrada`) e o zero a
+    zero no caminho até ele (`tp_zero_caminho`, `alvos.no_caminho`). Esta última olha o preço de
+    agora: com o servidor desligado ela não age, e o que andou e voltou de noite não conta. É
     catraca: só devolve um stop que anda a favor. O `passo_r` é o que impede reenviar o stop a
     cada centavo: o trailing só conta quando andou esse tanto, em R."""
     d = _d(pos["direcao"])
@@ -790,6 +792,7 @@ def _stop_desejado(pos, preco, trail, tp, plano, passo_r):
     passo = passo_r * r if r else 0.001 * preco     # sem R mensurável: 0,1% do preço
     if novo is not None and atual and (novo - atual) * d > passo:
         melhor = novo
+    zerar = bool(tp and alvos.no_caminho(pos, preco, plano, tp.get("zero_caminho")))     # [TP-6]
     if tp and tp.get("stop_entrada") and plano:
         n0 = (plano.get("niveis") or [None])[0]
         # TP1 pulado (menor que um lote) não executa nada, e por isso não pode ser o gatilho do
@@ -797,11 +800,12 @@ def _stop_desejado(pos, preco, trail, tp, plano, passo_r):
         # armava nas posições pequenas, justamente as da conta de US$200.
         atingido = n0 and n0.get("feito") and (
             not n0.get("pulado") or (n0.get("preco") and (preco - float(n0["preco"])) * d >= 0))
-        if atingido:
-            e = float(pos["entrada"])
-            base = melhor if melhor is not None else atual
-            if not base or (e - base) * d > 0:
-                melhor = e
+        zerar = zerar or bool(atingido)
+    if zerar:
+        e = float(pos["entrada"])
+        base = melhor if melhor is not None else atual
+        if not base or (e - base) * d > 0:
+            melhor = e
     return melhor
 
 
@@ -1274,10 +1278,12 @@ def atualizar(cfg, trail, tp):
                     _trailing_da_noite(c, pos, preco, trail)
                 else:
                     _fim_da_noite(c, pos, trail)
-                novo = _stop_desejado(pos, preco, trail, tp, plano, passo_r)
+                novo, antes = _stop_desejado(pos, preco, trail, tp, plano, passo_r), pos["stop"]
                 if novo is not None and not _garantir_stop(c, pos, novo):
                     eventos.append((pos["id"], "stop"))
                     continue
+                if novo == float(pos["entrada"]) and pos["stop"] != antes:
+                    log(f"#{pos['id']} {pos['ativo']}: stop na entrada pela regra ({antes} -> {pos['stop']})")
                 pnl, _, _ = simulador._pnl(pos, preco, cfg)
                 with db.conectar() as con:
                     con.execute("UPDATE posicoes SET preco_atual=?, pnl=? WHERE id=? AND status='aberta'",

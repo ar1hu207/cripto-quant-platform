@@ -744,6 +744,13 @@ então a senha do painel basta também na conta R. Fora do lucro é recusado, e 
 entrada durante o envio o stop anterior fica: diferente do trailing, o pedido nunca vira fechamento a
 mercado enquanto há um stop de pé. Posição com stop na entrada conta risco 0 no teto, então libera vaga.
 
+**0x0 automático no caminho ([TP-6]).** Com `tp_zero_caminho=1`, quando o preço de agora já andou
+`tp_zero_caminho_frac` (0,8) do caminho entre a entrada e o TP1 do plano, o stop vai para a entrada
+(`alvos.no_caminho`, usada por `simulador._stop_na_entrada_no_caminho` e `execucao._stop_desejado`). É
+catraca, não guarda pico, precisa dos alvos ligados e nasce desligada. Na corretora não age com o servidor
+desligado; no papel a recuperação da madrugada a repassa. É seguro, não ganho: o T101 mediu custo de
+−0,012R por trade aos 80% e mais caro quanto mais cedo.
+
 **Aproximações declaradas.** A alavancagem é truncada para inteiro. O trailing só reenvia o
 stop quando ele anda `corretora_trailing_passo_r` (0,1R). Com `noite_ativo`, entre `noite_inicio`
 e `noite_fim` a conta não abre e o trailing vira a ordem nativa da Binance, em % e não em R; de

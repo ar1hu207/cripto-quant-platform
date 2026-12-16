@@ -292,7 +292,9 @@ def cfg_tp(cfg):
             return ok
         return vals
 
-    return {"on": str(cfg.get("tp_ativo", "0")) in ("1", "true", "True"),
+    on = str(cfg.get("tp_ativo", "0")) in ("1", "true", "True")
+    zero = on and str(cfg.get("tp_zero_caminho", "0")) in ("1", "true", "True")
+    return {"on": on,
             "tp_n": int(f("tp_n", 3)),
             "tp_min_r": f("tp_min_r", 2.0),
             "tp_max_r": f("tp_max_r", 12.0),
@@ -301,7 +303,9 @@ def cfg_tp(cfg):
             "tp_fallback_r": lista("tp_fallback_r", "2,4,6", R_MAX),
             "resto_livre": str(cfg.get("tp_resto_livre", "0")) in ("1", "true", "True"),
             "so_intactos": str(cfg.get("tp_so_intactos", "0")) in ("1", "true", "True"),
-            "stop_entrada": str(cfg.get("tp_stop_entrada", "0")) in ("1", "true", "True")}
+            "stop_entrada": str(cfg.get("tp_stop_entrada", "0")) in ("1", "true", "True"),
+            # [TP-6] a fração do caminho até o TP1 que leva o stop à entrada; 0 = regra desligada
+            "zero_caminho": f("tp_zero_caminho_frac", 0.8) if zero else 0.0}
 
 
 def ler(pos):
@@ -324,6 +328,20 @@ def proximo(plano):
         if not t.get("feito"):
             return i, t
     return None, None
+
+
+def no_caminho(pos, preco, plano, frac):
+    """[TP-6] O preço já andou `frac` do caminho entre a entrada e o TP1 do plano?
+
+    A pergunta é só sobre o preço de AGORA, sem guardar o pico: no ciclo em que ela dá sim o stop
+    já vai para a entrada, e daí em diante a catraca segura. Mora aqui porque o papel e a
+    corretora têm de responder igual. `frac` 0, posição sem plano ou plano sem alvo = não."""
+    niveis = (plano or {}).get("niveis") or []
+    if not frac or not niveis or not niveis[0].get("preco"):
+        return False
+    e, d = float(pos["entrada"]), (1 if pos["direcao"] == "LONG" else -1)
+    total = (float(niveis[0]["preco"]) - e) * d
+    return total > 0 and (float(preco) - e) * d >= frac * total
 
 
 def bateu(direcao, preco, alvo):

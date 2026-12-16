@@ -102,7 +102,7 @@
 
   /* Valor de config, no formato da tela. A chave diz a unidade (fração → %, _r → R, _s → s). */
   var FRAC = { risco_por_trade: 1, exposicao_max: 0, risco_aberto_max: 0, limite_perda_dia: 0, auto_max_valor_frac: 0, taxa_por_lado: 2, taxa_maker: 2, exec_maker_off: 2 };
-  var BOOL = { exigir_fluxo: 1, reversao_ativa: 1, dx_ativo: 1, dx_exclusivo: 1, auto_trade: 1, tp_ativo: 1, tp_resto_livre: 1, trailing_ativo: 1 };
+  var BOOL = { exigir_fluxo: 1, reversao_ativa: 1, dx_ativo: 1, dx_exclusivo: 1, auto_trade: 1, tp_ativo: 1, tp_resto_livre: 1, tp_zero_caminho: 1, trailing_ativo: 1 };
   function valCfg(k, v, j) {
     if (k === 'n_ativos') return j && num(j.n_ativos) ? F.f0(j.n_ativos) : '—';
     if (v == null) return null;

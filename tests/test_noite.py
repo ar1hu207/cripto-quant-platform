@@ -199,3 +199,28 @@ def test_relogio_da_vela_nao_vaza_para_o_fechamento_manual(noite):
     simulador.fechar(pid2, "manual", 100.0)
     fechado = pd.Timestamp(_trades()[-1]["fechado_em"])
     assert abs((pd.Timestamp.now() - fechado).total_seconds()) < 60
+
+
+def test_tp6_o_0x0_do_caminho_tambem_vale_de_madrugada(noite):
+    """O preco anda 80% do caminho ate o TP1 (95) e volta: no papel, o stop que subiu naquele minuto
+    fecha na entrada. Sem a chave, a mesma madrugada acaba no stop cheio."""
+    _, velas, _ = noite
+    db.set_config("tp_ativo", "1")
+    velas[200] = (99.0, 99.0, 96.0)
+    velas[201] = (98.0, 98.0, 98.0)
+    velas[300] = (100.0, 104.0, 100.0)
+    db.set_config("tp_zero_caminho", "1")
+    pid = _pos(plano=_plano())
+    simulador.atualizar()
+    tr = _trades()
+    assert _posicao(pid)["status"] == "fechada" and [t["saida"] for t in tr] == [pytest.approx(100.0)]
+
+
+def test_tp6_sem_a_chave_a_mesma_madrugada_vai_ao_stop_cheio(noite):
+    _, velas, _ = noite
+    db.set_config("tp_ativo", "1")
+    velas[200] = (99.0, 99.0, 96.0)
+    velas[300] = (100.0, 104.0, 100.0)
+    _pos(plano=_plano())
+    simulador.atualizar()
+    assert [t["saida"] for t in _trades()] == [pytest.approx(103.0)]

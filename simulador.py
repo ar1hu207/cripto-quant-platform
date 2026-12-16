@@ -911,6 +911,9 @@ def _vela_mexe(pos, preco, d, trail, tp):
             _, t = alvos.proximo(plano)
             if t is not None and alvos.bateu(pos["direcao"], preco, t["preco"]):
                 return True
+            if (alvos.no_caminho(pos, preco, plano, tp.get("zero_caminho"))         # [TP-6]
+                    and (not s or (float(pos["entrada"]) - s) * d > 0)):
+                return True
     return False
 
 
@@ -1160,9 +1163,10 @@ def _checar_tps(pos, preco, tp, cfg, eventos):
     já tinha passado quando o plano nasceu -- as posições abertas antes desta regra -- realiza a
     MERCADO, no preço de agora: é o que o operador faria ao ligar a regra.
 
-    **O stop só se mexe aqui com `tp_stop_entrada`** (ver `_stop_na_entrada_apos_tp1`). Sem a
-    chave, nada muda: o T17 mediu que a escada de stop (subir o stop a cada TP) é o que matou a
-    cauda, e quem cuida do stop do que sobra é o trailing.
+    **O stop só se mexe aqui com `tp_stop_entrada`** (ver `_stop_na_entrada_apos_tp1`) ou com
+    `tp_zero_caminho` (`_stop_na_entrada_no_caminho`). Sem as chaves, nada muda: o T17 mediu
+    que a escada de stop (subir o stop a cada TP) é o que matou a cauda, e quem cuida do stop do
+    que sobra é o trailing.
 
     **[TP-2] Resto livre.** Num plano com `resto_livre`, o último alvo realiza só a fração
     DELE, e o que sobra fica aberto sem alvo: sai pelo trailing ou pelo stop, onde o movimento
@@ -1174,6 +1178,7 @@ def _checar_tps(pos, preco, tp, cfg, eventos):
         i, t = alvos.proximo(plano)
         if t is None or not alvos.bateu(pos["direcao"], preco, t["preco"]):
             _stop_na_entrada_apos_tp1(pos, plano, tp)
+            _stop_na_entrada_no_caminho(pos, preco, plano, tp)
             return False
         ultimo = i == len(niveis) - 1
         leva_tudo = ultimo and not plano.get("resto_livre")
@@ -1221,11 +1226,34 @@ def _stop_na_entrada_apos_tp1(pos, plano, tp):
     niveis = plano.get("niveis") or []
     if not (niveis and niveis[0].get("feito")):
         return
+    _stop_para_a_entrada(pos)
+
+
+def _stop_para_a_entrada(pos):
+    """A catraca das duas regras de 0x0: põe o stop no preço exato da entrada, só se isso aperta.
+    True = mudou (em memória; quem grava é o UPDATE do fim de `_marcar_uma`)."""
     e = float(pos["entrada"])
     d = 1 if pos["direcao"] == "LONG" else -1
     s = pos["stop"]
     if not s or (d == 1 and e > s) or (d == -1 and e < s):
         pos["stop"] = e
+        return True
+    return False
+
+
+def _stop_na_entrada_no_caminho(pos, preco, plano, tp):
+    """[TP-6] Com `tp_zero_caminho`, o stop vai para a entrada ANTES do TP1, quando o preço já andou
+    a fração pedida do caminho até ele (80% de fábrica).
+
+    Pedido do dono em 16/12, depois de o ETH e o ZEC devolverem o lucro aberto. É um seguro, não um
+    ganho: o T101 mediu 38.699 entradas e o trade que andou, voltou à entrada e segue vivo vale o
+    mesmo que um trade novo, então o 0x0 custa em qualquer ponto; aos 80% custa −0,012R.
+
+    Vale por estado, como a do TP1: ligar a chave com a posição já além do ponto move o stop no
+    ciclo seguinte. O risco da posição sai do teto, então abre vaga para outra entrada."""
+    if alvos.no_caminho(pos, preco, plano, tp.get("zero_caminho")) and _stop_para_a_entrada(pos):
+        log(f"#{pos['id']} {pos['ativo']}: {tp['zero_caminho']:.0%} do caminho até o TP1, "
+            f"stop na entrada ({pos['stop']:.6g})")
 
 
 def stop_na_entrada(pos_id):

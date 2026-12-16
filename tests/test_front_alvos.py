@@ -171,7 +171,7 @@ def _stop0(pos, corpo):
     """Roda `A.stop0` de verdade, com o comum.js inteiro, e devolve o que `corpo` imprimir."""
     if not NODE:
         pytest.skip("sem node")
-    js = ("var S=String;global.window={APX:{fmt:{px:S,f2:function(v){return v.toFixed(2)},par:S},on:function(){},esc:S,"
+    js = ("var S=String;global.window={APX:{fmt:{px:S,f0:function(v){return v.toFixed(0)},f2:function(v){return v.toFixed(2)},par:S},on:function(){},esc:S,"
           "modo:function(){return MODO}},matchMedia:function(){return{matches:false}}};var MODO='papel';"
           "global.document={documentElement:{style:{setProperty:function(){}}},addEventListener:function(){}};"
           "global.localStorage={getItem:function(){return null},setItem:function(){}};"
@@ -222,3 +222,40 @@ def test_0x0_confirma_antes_de_gravar_e_grava_num_lugar_so():
     for v in ("painel", "operar", "analise"):
         js = _ler(WEB, "app", "views", v + ".js")
         assert "A.stop0.botao(p)" in js and "A.stopNaEntrada(" in js, v
+
+
+def _zero(cfg, pos=None):
+    p = {**CURTA, "tps": json.dumps({"niveis": [{"preco": 550.0}]}), **(pos or {})}
+    return _stop0(p, f"A.zero.agora;var e={{config:{json.dumps(cfg)},posicoes:[p]}};console.log(JSON.stringify("
+                     "[A.zero.tem(e),A.zero.ligado(e),A.zero.texto(e),A.zero.agora(e).length,A.zero.corpo(e)]))")
+
+
+def test_0x0_automatico_diz_o_que_faz_e_quem_ele_pega_agora():
+    """SHORT 600, TP1 550: o ponto de 80% e 560."""
+    on = {"tp_zero_caminho": "0", "tp_zero_caminho_frac": "0.8", "tp_ativo": "1", "tp_stop_entrada": "1"}
+    tem, lig, txt, n, corpo = _zero(on)                            # preco 575: 50% do caminho
+    assert (tem, lig, n) == (True, False, 0) and "depois do TP1" in txt and "Já passaram" not in corpo
+    _, _, _, n, corpo = _zero(on, {"preco_atual": 560.0})
+    assert n == 1 and "Já passaram do ponto" in corpo and "X/USDT" in corpo
+    assert _zero(on, {"preco_atual": 560.0, "stop": 600.0})[3] == 0    # ja esta no 0x0
+    _, lig, txt, _, _ = _zero({**on, "tp_zero_caminho": "1"})
+    assert lig and "80%" in txt
+    assert "alvos (TP) estão desligados" in _zero({**on, "tp_zero_caminho": "1", "tp_ativo": "0"})[2]
+
+
+def test_0x0_automatico_num_servidor_antigo_nao_finge_que_liga():
+    tem, lig, txt, _, _ = _zero({"tp_ativo": "1"})
+    assert not tem and not lig and "falta atualizar o servidor" in txt
+    for partes, b in ((("views", "apollo.js"), "b.disabled = !A.zero.tem(e)"), (("m", "app.js"), "$('a-ztg').disabled = !A.zero.tem(e)")):
+        assert b in _ler(WEB, "app", *partes)
+
+
+def test_0x0_automatico_confirma_antes_de_ligar_e_grava_num_lugar_so():
+    """Ligar mexe no stop do que ja esta aberto e nao tem volta: dialogo no computador, arraste no
+    celular. O POST mora no comum.js."""
+    comum = _ler(WEB, "app", "comum.js")
+    assert "A.api('/config', { tp_zero_caminho: liga ? '1' : '0' })" in comum
+    for partes, pede in ((("views", "apollo.js"), "A.dialogo("), (("m", "app.js"), "slide:")):
+        js = _ler(WEB, "app", *partes)
+        f = re.search(r"async function alternaZero\(.*?\n  \}\n", js, re.S).group(0)
+        assert f.index(pede) < f.index("A.zero.gravar(!lig)") and "'/config'" not in f

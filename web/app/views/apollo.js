@@ -25,14 +25,14 @@
     ['Guardas', ['limite_perda_dia', 'risco_aberto_max', 'exposicao_max', 'auto_rajada_max', 'auto_rajada_janela_min', 'auto_dvol_corte']],
     ['Entrada', ['auto_conviccao_min', 'min_conviccao', 'adx_min', 'min_fatores', 'exigir_fluxo', 'reversao_ativa', 'adx_max_rev', 'tendencia_filtro', 'auto_freshness_min', 'auto_cooldown_min']],
     ['Execução', ['exec_modo', 'exec_ordem_ttl_s', 'taxa_maker', 'exec_maker_off', 'taxa_por_lado', 'recupera_lacuna', 'recupera_lacuna_min']],
-    ['Saída', ['trailing_ativo', 'trailing_unidade', 'trailing_arma_r', 'trailing_dist_r', 'trailing_dist', 'tp_ativo', 'tp_n', 'tp_fracoes', 'tp_min_r', 'tp_max_r', 'tp_forca_min', 'tp_fallback_r', 'tp_resto_livre', 'tp_so_intactos', 'tp_stop_entrada', 'auto_fechar_saida', 'alvo_roe']],
+    ['Saída', ['trailing_ativo', 'trailing_unidade', 'trailing_arma_r', 'trailing_dist_r', 'trailing_dist', 'tp_ativo', 'tp_n', 'tp_fracoes', 'tp_min_r', 'tp_max_r', 'tp_forca_min', 'tp_fallback_r', 'tp_resto_livre', 'tp_so_intactos', 'tp_stop_entrada', 'tp_zero_caminho', 'tp_zero_caminho_frac', 'auto_fechar_saida', 'alvo_roe']],
     ['Mercado', ['timeframe', 'timeframes', 'ativos']]
   ];
   var FORA = { auto_trade: 1, trava_dia_em: 1, telegram_token: 1, telegram_chat_id: 1 };
   var RISCO = { risco_por_trade: 1, alavancagem_padrao: 1, auto_lev_modo: 1, auto_lev_min: 1, auto_lev_max: 1, auto_lev_margem_frac: 1, auto_max_posicoes: 1, auto_max_valor_frac: 1, limite_perda_dia: 1, risco_aberto_max: 1, exposicao_max: 1, auto_rajada_max: 1, auto_rajada_janela_min: 1, auto_agitacao_corte: 1, auto_agitacao_frac: 1, auto_esticado_modo: 1, auto_esticado_ret7: 1, auto_esticado_veto7: 1, auto_esticado_ret1: 1, auto_dvol_corte: 1 };
-  var NOMES = { risco_por_trade: 'Risco por trade', alavancagem_padrao: 'Alavancagem padrão', auto_lev_modo: 'Modo da alavancagem', auto_lev_min: 'Alavancagem mínima', auto_lev_max: 'Alavancagem máxima', auto_lev_margem_frac: 'Margem por trade (modo risco)', auto_max_posicoes: 'Máx. posições', auto_max_valor_frac: 'Máx. margem por trade', limite_perda_dia: 'Trava diária (perda máx.)', risco_aberto_max: 'Teto de risco aberto', exposicao_max: 'Teto de margem', auto_conviccao_min: 'Convicção mínima do auto', min_conviccao: 'Convicção mínima do sinal', adx_min: 'ADX mínimo', min_fatores: 'Fatores mínimos', exigir_fluxo: 'Exigir fluxo taker a favor', reversao_ativa: 'Sinais de reversão', adx_max_rev: 'ADX máx. na reversão', tendencia_filtro: 'Filtro de tendência diária', auto_freshness_min: 'Idade máx. do sinal (min)', auto_cooldown_min: 'Cooldown por par (min)', auto_rajada_max: 'Teto de rajada (entradas por lado)', auto_rajada_janela_min: 'Janela da rajada (min)', auto_agitacao_corte: 'Corte de agitação (ATR ÷ normal do ativo)', auto_agitacao_frac: 'Tamanho no ativo agitado', auto_dvol_corte: 'Não abrir com o DVOL do BTC acima do percentil', auto_esticado_modo: 'Venda com o diário já caído', auto_esticado_ret7: 'Queda em 7 dias que conta (%)', auto_esticado_veto7: 'Queda em 7 dias que veta (%)', auto_esticado_ret1: 'Queda de ontem que veta (%)', exec_modo: 'Modo de execução', exec_ordem_ttl_s: 'Validade da ordem (s)', taxa_maker: 'Taxa maker', exec_maker_off: 'Afastamento da ordem', taxa_por_lado: 'Taxa taker por lado', recupera_lacuna: 'Repassar a madrugada na volta do servidor', recupera_lacuna_min: 'Lacuna mínima para repassar (min)', trailing_ativo: 'Trailing', trailing_unidade: 'Unidade do trailing', trailing_arma_r: 'Trailing arma em (R)', trailing_dist_r: 'Distância do trailing (R)', trailing_dist: 'Distância do trailing (% preço)', tp_ativo: 'TP por estrutura', tp_n: 'Nº de alvos', tp_fracoes: 'Frações dos alvos', tp_min_r: 'Alvo mínimo (R)', tp_max_r: 'Alvo máximo (R)', tp_forca_min: 'Força mínima do nível', tp_fallback_r: 'Alvo de reserva (R)', tp_resto_livre: 'Resto sem alvo depois do último TP', tp_so_intactos: 'Alvos só em níveis que seguram', tp_stop_entrada: 'Stop no 0x0 depois do TP1', auto_fechar_saida: 'Fechar pelo gestor de saída', alvo_roe: 'Alvo de ROE', timeframe: 'Tempo gráfico principal', timeframes: 'Tempos gráficos varridos', ativos: 'Pares varridos' };
+  var NOMES = { risco_por_trade: 'Risco por trade', alavancagem_padrao: 'Alavancagem padrão', auto_lev_modo: 'Modo da alavancagem', auto_lev_min: 'Alavancagem mínima', auto_lev_max: 'Alavancagem máxima', auto_lev_margem_frac: 'Margem por trade (modo risco)', auto_max_posicoes: 'Máx. posições', auto_max_valor_frac: 'Máx. margem por trade', limite_perda_dia: 'Trava diária (perda máx.)', risco_aberto_max: 'Teto de risco aberto', exposicao_max: 'Teto de margem', auto_conviccao_min: 'Convicção mínima do auto', min_conviccao: 'Convicção mínima do sinal', adx_min: 'ADX mínimo', min_fatores: 'Fatores mínimos', exigir_fluxo: 'Exigir fluxo taker a favor', reversao_ativa: 'Sinais de reversão', adx_max_rev: 'ADX máx. na reversão', tendencia_filtro: 'Filtro de tendência diária', auto_freshness_min: 'Idade máx. do sinal (min)', auto_cooldown_min: 'Cooldown por par (min)', auto_rajada_max: 'Teto de rajada (entradas por lado)', auto_rajada_janela_min: 'Janela da rajada (min)', auto_agitacao_corte: 'Corte de agitação (ATR ÷ normal do ativo)', auto_agitacao_frac: 'Tamanho no ativo agitado', auto_dvol_corte: 'Não abrir com o DVOL do BTC acima do percentil', auto_esticado_modo: 'Venda com o diário já caído', auto_esticado_ret7: 'Queda em 7 dias que conta (%)', auto_esticado_veto7: 'Queda em 7 dias que veta (%)', auto_esticado_ret1: 'Queda de ontem que veta (%)', exec_modo: 'Modo de execução', exec_ordem_ttl_s: 'Validade da ordem (s)', taxa_maker: 'Taxa maker', exec_maker_off: 'Afastamento da ordem', taxa_por_lado: 'Taxa taker por lado', recupera_lacuna: 'Repassar a madrugada na volta do servidor', recupera_lacuna_min: 'Lacuna mínima para repassar (min)', trailing_ativo: 'Trailing', trailing_unidade: 'Unidade do trailing', trailing_arma_r: 'Trailing arma em (R)', trailing_dist_r: 'Distância do trailing (R)', trailing_dist: 'Distância do trailing (% preço)', tp_ativo: 'TP por estrutura', tp_n: 'Nº de alvos', tp_fracoes: 'Frações dos alvos', tp_min_r: 'Alvo mínimo (R)', tp_max_r: 'Alvo máximo (R)', tp_forca_min: 'Força mínima do nível', tp_fallback_r: 'Alvo de reserva (R)', tp_resto_livre: 'Resto sem alvo depois do último TP', tp_so_intactos: 'Alvos só em níveis que seguram', tp_stop_entrada: 'Stop no 0x0 depois do TP1', tp_zero_caminho: 'Stop no 0x0 antes do TP1', tp_zero_caminho_frac: 'Ponto do caminho até o TP1 que leva ao 0x0', auto_fechar_saida: 'Fechar pelo gestor de saída', alvo_roe: 'Alvo de ROE', timeframe: 'Tempo gráfico principal', timeframes: 'Tempos gráficos varridos', ativos: 'Pares varridos' };
   /* frações exibidas como % (o banco guarda 0.03; a tela mostra 3) */
-  var PCT = { risco_por_trade: 1, limite_perda_dia: 1, risco_aberto_max: 1, exposicao_max: 1, auto_lev_margem_frac: 1, auto_max_valor_frac: 1, taxa_maker: 1, taxa_por_lado: 1, exec_maker_off: 1, trailing_dist: 1, auto_agitacao_frac: 1 };
+  var PCT = { risco_por_trade: 1, limite_perda_dia: 1, risco_aberto_max: 1, exposicao_max: 1, auto_lev_margem_frac: 1, auto_max_valor_frac: 1, taxa_maker: 1, taxa_por_lado: 1, exec_maker_off: 1, trailing_dist: 1, auto_agitacao_frac: 1, tp_zero_caminho_frac: 1 };
 
   var css = '<style>' +
   '.v-apollo{display:grid;gap:18px;min-width:0}' +
@@ -137,6 +137,7 @@
         '<div class="notes">· chat e voz ainda não estão no ar (o push já está, no app do celular) · o Apollo só executa o que a régua autorizou: conversa não cria regra nova</div></article>' +
       '<article class="card"><div class="card-head"><h2 class="h2">Status</h2><span class="state" id="ap-st-chip">—</span></div><dl class="kv" id="ap-st"></dl>' +
         '<div class="ind-filtro" id="ap-filtro-box"><div><b>Filtro do diário</b><span class="ft" id="ap-filtro-t">—</span></div><button type="button" class="btn sm" id="ap-filtro">—</button><span class="fb" id="ap-filtro-b" hidden></span></div>' +
+        '<div class="ind-filtro"><div><b>0x0 automático</b><span class="ft" id="ap-zero-t">—</span></div><button type="button" class="btn sm" id="ap-zero" disabled>—</button></div>' +
         '<div class="st-acts"><button type="button" class="btn" id="ap-auto">—</button><button type="button" class="btn danger" id="ap-panico">Pânico</button></div>' +
         '<div class="notes">Pausar desliga só a abertura nova: posições abertas seguem com stop e trailing. Pânico desliga e fecha tudo a mercado.</div></article>' +
     '</section>' +
@@ -268,6 +269,23 @@
       addTl(lig ? 'Filtro do diário <b>desligado</b> por você: passo a abrir também contra a tendência.' : 'Filtro do diário <b>ligado</b> por você: só abro a favor da tendência.');
       await A.carregar(); if (S) auditoria();
     } catch (err) { A.toast('Recusado: ' + A.erroTxt(err), 'neg'); }
+  }
+
+  /* ---------- [TP-6] 0x0 automático: a chave rápida (regra, texto e gravação em app/comum.js, A.zero) ---------- */
+  function zero(e) {
+    var lig = A.zero.ligado(e), b = $('ap-zero');
+    $('ap-zero-t').textContent = A.zero.texto(e);
+    b.disabled = !A.zero.tem(e); b.textContent = lig ? 'Desligar' : 'Ligar'; b.className = 'btn ghost sm';
+    b.setAttribute('aria-label', (lig ? 'Desligar' : 'Ligar') + ' o 0x0 automático');
+  }
+  async function alternaZero() {
+    var e = A.estado; if (!e || !A.zero.tem(e)) return; var lig = A.zero.ligado(e);
+    /* Ligar pede confirmação porque mexe no stop do que já está aberto e não tem volta; desligar só para
+       de mexer nos próximos. */
+    if (!lig && !(await A.dialogo({ titulo: 'Ligar o 0x0 automático', ok: 'Ligar', corpo: A.zero.corpo(e) }))) return;
+    if (!(await A.zero.gravar(!lig)) || !S) return;
+    delete S.mudancas.tp_zero_caminho;                /* o que estava pendente no editor para esta chave já não vale */
+    addTl('0x0 automático <b>' + (lig ? 'desligado' : 'ligado') + '</b> por você.'); auditoria();
   }
 
   /* ---------- editor de config ---------- */
@@ -407,7 +425,7 @@
 
   function render(e) {
     if (!S) return; var primeira = !S.estado; S.estado = e;
-    hero(e); status(e); trava(e); filtro(e);
+    hero(e); status(e); trava(e); filtro(e); zero(e);
     /* o editor NÃO é redesenhado a cada poll: apagaria o que você está digitando. Só quando a config
        gravada muda por fora (outra aba, o auto, o pânico). */
     var ass = JSON.stringify(e.config || {});
@@ -430,6 +448,7 @@
         if (t.id === 'ap-chamar') chamar();
         else if (t.id === 'ap-auto') toggleAuto();
         else if (t.id === 'ap-filtro') alternaFiltro();
+        else if (t.id === 'ap-zero') alternaZero();
         else if (t.id === 'ap-panico') A.panico();
         else if (t.id === 'ap-salvar') salvar();
         else if (t.id === 'ap-desfaz') { S.mudancas = {}; editor(); }

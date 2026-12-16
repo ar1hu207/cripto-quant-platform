@@ -371,6 +371,11 @@ CONFIG_PADRAO = {
     # [TP-3] 1 = bateu o TP1, o stop do que sobra vai para o preço de entrada (0x0). Decisão do
     # dono em 19/11, contra o T51 (ver `simulador._stop_na_entrada_apos_tp1`). Nasce desligado.
     "tp_stop_entrada": "0",
+    # [TP-6] 1 = o stop vai para a entrada ANTES do TP1, quando o preço já andou `_frac` do caminho
+    # entre a entrada e o TP1. Pedido do dono em 16/12. O T101 mediu que não aumenta o lucro em
+    # ponto nenhum do caminho; 80% é onde custa quase nada (−0,012R por trade). Nasce desligado.
+    "tp_zero_caminho": "0",
+    "tp_zero_caminho_frac": "0.8",
     # [NOITE-1] 1 = na volta de uma lacuna (o servidor desliga 19:00-07:36), repassa as velas de
     # 1 min do período pela marcação de sempre, como se stop, TP e trailing fossem ordens
     # descansando na corretora. Ver `simulador.recuperar_lacuna`. Nasce desligado: muda o
