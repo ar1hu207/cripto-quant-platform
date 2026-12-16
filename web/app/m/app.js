@@ -192,6 +192,11 @@
       A.toast(r.pnl == null ? 'Posição já estava fechada' : 'Posição fechada · P&L ' + F.money(r.pnl)); A.carregar(); return true;
     } catch (err) { A.toast('Erro: ' + A.erroTxt(err), 'neg'); return false; }
   }
+  /* [TP-5] apertar o stop é irreversível e, na conta real, mexe numa ordem: pede o arraste como o fechar */
+  async function stopNaEntrada(p) {
+    if (!(await sheet({ titulo: 'Stop na entrada · ' + F.par(p.ativo), corpo: A.stop0.corpo(p), slide: { txt: 'Arraste para mover o stop' } }))) return;
+    await A.stop0.gravar(p);
+  }
   async function pular(s) {
     /* {ok:false} com HTTP 200 = o sinal já saiu da fila (o Apollo o abriu): não é "pulado" */
     try { var r = await A.api('/pular', { id: s.id }); if (r && r.ok === false) { A.toast(r.erro || 'O sinal não está mais na fila', 'warn'); A.carregar(); return false; } A.toast('Sinal ' + F.par(s.ativo) + ' pulado'); A.carregar(); return true; }
@@ -441,17 +446,21 @@
       /* o lado mora no hero, não no cabeçalho: a 360 px chip + pânico deixam ~135 px e o par vira "BTCUS…" */
       return mh('<span id="ps-t">Posição</span>', { voltar: '#operar', semConta: true }) +
         '<div id="ps-corpo"><div class="m-card"><div class="skel" style="width:40%"></div><div class="skel"></div></div></div>' +
+        '<button type="button" class="btn ghost block" id="ps-stop0" hidden>Levar o stop para o 0x0</button>' +
         '<button type="button" class="btn danger block" id="ps-fechar" hidden>' + ic('fechar') + 'Fechar a mercado</button>';
     },
     init: function () {
       var self = this;
       $('ps-fechar').addEventListener('click', async function () { var p = self.p; if (!p) return; if (await fechar(p)) location.hash = '#operar'; });
+      $('ps-stop0').addEventListener('click', function () { if (self.p) stopNaEntrada(self.p); });
       this.timers = [setInterval(lerSaidas, 8000)]; lerSaidas();
     },
     destroy: function () { (this.timers || []).forEach(clearInterval); },
     update: function (e) {
       var p = (e.posicoes || []).filter(function (x) { return x.id === this.id; }, this)[0];
       this.p = p; $('ps-fechar').hidden = !p;
+      var s0 = $('ps-stop0'); s0.hidden = !p || A.stop0.feito(p);
+      if (p) { s0.disabled = !(A.stop0.folga(p) > 0); s0.textContent = s0.disabled ? 'Stop no 0x0: só com a posição no lucro' : 'Levar o stop para o 0x0'; }
       if (!p) { $('ps-corpo').innerHTML = '<div class="empty">Esta posição não está mais aberta. O resultado dela está no <a class="acc-t" href="#diario">diário</a>.</div>'; return; }
       var sd = M.saidas[p.id], D = A.posicao(p, e), linha = function (l) { return row(l[0] + (l[1] ? '<small>' + l[1] + '</small>' : ''), l[2]); };
       $('ps-t').textContent = F.par(p.ativo);

@@ -141,6 +141,7 @@
   '.v-painel .pc-kv dd{margin:2px 0 0;font-family:var(--f-mono);font-size:12.5px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}' +
   '.v-painel .pc-saida{font-size:11.5px;color:var(--warn);border:1px solid rgba(var(--warn-rgb),.35);border-radius:8px;padding:5px 8px}' +
   '.v-painel .pc .btn{justify-self:start}' +
+  '.v-painel .pos-s0{display:block;margin:2px 0 0 auto;padding:2px 0;background:none;border:0;color:var(--accent);font:inherit;font-size:10.5px;text-decoration:underline;text-underline-offset:2px;cursor:pointer;white-space:nowrap}.v-painel .pos-s0:disabled{color:var(--mute);text-decoration:none;cursor:not-allowed}' +
   /* o Fechar fica preso na borda direita: a tabela rola por baixo dele, mas o botão nunca some */
   '.v-painel #pn-pos tr:not(.saida)>td:last-child,.v-painel #pn-pos th:last-child{position:sticky;right:0;background:var(--panel);box-shadow:-10px 0 10px -6px rgba(var(--bg-rgb),.9)}' +
   '</style>';
@@ -488,24 +489,24 @@
     if (window.matchMedia && matchMedia('(max-width: 640px)').matches) {
       el.innerHTML = '<div class="pc-list">' + l.map(function (p) {
         var roe = p.valor_reais ? p.pnl / p.valor_reais * 100 : 0, sd = S.saidas[p.id];
-        var mov = p.stop_abertura != null && Math.abs(p.stop - p.stop_abertura) > 1e-12;
+        var mov = A.stop0.origem(p);
         return '<div class="pc"><div class="pc-top"><span class="mono strong">' + A.esc(F.par(p.ativo)) + '</span><span class="chip ' + (p.direcao === 'LONG' ? 'long' : 'short') + '">' + A.esc(p.direcao) + ' ' + A.esc(p.alavancagem) + 'x</span>' +
           '<span class="pc-pnl ' + F.cls(p.pnl) + '">' + F.money(p.pnl) + '<small>' + F.pct(roe, 1) + ' ROE</small></span></div>' +
-          '<dl class="pc-kv"><div><dt>entrada</dt><dd>' + F.px(p.entrada) + '</dd></div><div><dt>atual</dt><dd>' + F.px(p.preco_atual) + '</dd></div><div><dt>stop' + (mov ? ' · trailing' : '') + '</dt><dd class="neg">' + F.px(p.stop) + '</dd></div>' +
+          '<dl class="pc-kv"><div><dt>entrada</dt><dd>' + F.px(p.entrada) + '</dd></div><div><dt>atual</dt><dd>' + F.px(p.preco_atual) + '</dd></div><div><dt>stop' + (mov ? (mov === 'no 0x0' ? ' · 0x0' : ' · trailing') : '') + '</dt><dd class="neg">' + F.px(p.stop) + '</dd></div>' +
           '<div><dt>margem</dt><dd>' + F.brl(p.valor_reais) + '</dd></div><div><dt>idade</dt><dd>' + A.idade(p.aberto_em) + '</dd></div><div><dt>evolução</dt><dd>' + A.spark(S.pnlHist[p.id]) + '</dd></div></dl>' +
           A.alvosHtml(p, e) + (sd && sd.acao ? '<div class="pc-saida">' + A.esc(sd.acao) + '</div>' : '') +
-          '<button type="button" class="btn ghost sm" data-pos="' + A.esc(p.id) + '">Ver detalhes</button><button type="button" class="btn danger sm" data-fechar="' + A.esc(p.id) + '">Fechar a mercado</button></div>';
+          '<button type="button" class="btn ghost sm" data-pos="' + A.esc(p.id) + '">Ver detalhes</button>' + A.stop0.botao(p) + '<button type="button" class="btn danger sm" data-fechar="' + A.esc(p.id) + '">Fechar a mercado</button></div>';
       }).join('') + '</div>';
       return;
     }
     el.innerHTML = '<div class="tablewrap"><table class="tbl"><thead><tr><th>Par</th><th>Lado</th><th>Lev</th><th class="num">Entrada</th><th class="num">Atual</th><th class="num">P&amp;L · ROE</th><th class="num">Stop</th><th>Idade</th><th>Evolução</th><th></th></tr></thead><tbody>' +
       l.map(function (p) {
         var roe = p.valor_reais ? p.pnl / p.valor_reais * 100 : 0, sd = S.saidas[p.id];
-        var mov = p.stop_abertura != null && Math.abs(p.stop - p.stop_abertura) > 1e-12;
+        var mov = A.stop0.origem(p);
         return '<tr data-pos="' + A.esc(p.id) + '"><td class="mono strong"><button type="button" class="pos-ab" data-pos="' + A.esc(p.id) + '">' + A.esc(F.par(p.ativo)) + '<span class="sub">detalhes</span></button></td><td><span class="chip ' + (p.direcao === 'LONG' ? 'long' : 'short') + '">' + A.esc(p.direcao) + '</span></td><td class="mono">' + A.esc(p.alavancagem) + 'x</td>' +
           '<td class="mono num">' + F.px(p.entrada) + '</td><td class="mono num">' + F.px(p.preco_atual) + '</td>' +
           '<td class="mono num ' + F.cls(p.pnl) + '">' + F.money(p.pnl) + ' · ' + F.pct(roe, 1) + '</td>' +
-          '<td class="mono num">' + F.px(p.stop) + (mov ? '<span class="sub">movido pelo trailing</span>' : '') + '</td><td class="mono">' + A.idade(p.aberto_em) + '</td>' +
+          '<td class="mono num">' + F.px(p.stop) + (mov ? '<span class="sub">' + mov + '</span>' : '') + A.stop0.botao(p, 'pos-s0') + '</td><td class="mono">' + A.idade(p.aberto_em) + '</td>' +
           '<td>' + A.spark(S.pnlHist[p.id]) + '</td><td><button type="button" class="btn danger sm" data-fechar="' + A.esc(p.id) + '">Fechar</button></td></tr>' +
           (p.tps ? '<tr class="saida" data-pos="' + A.esc(p.id) + '"><td colspan="10">' + A.alvosHtml(p, e) + '</td></tr>' : '') +
           (sd && sd.acao ? '<tr class="saida"><td colspan="10">' + A.esc(sd.acao) + '</td></tr>' : '');
@@ -681,6 +682,7 @@
         if (t.dataset.conf) { var s = (e.pendentes || []).find(function (x) { return String(x.id) === t.dataset.conf; }); if (s) A.operarSinal(s); }
         else if (t.dataset.pular) { var s2 = (e.pendentes || []).find(function (x) { return String(x.id) === t.dataset.pular; }); if (s2) A.pularSinal(s2); }
         else if (t.dataset.fechar) { var p = (e.posicoes || []).find(function (x) { return String(x.id) === t.dataset.fechar; }); if (p) A.fecharPosicao(p); }
+        else if (t.dataset.stop0) { var p0 = (e.posicoes || []).find(function (x) { return String(x.id) === t.dataset.stop0; }); if (p0) A.stopNaEntrada(p0); }
         else if (t.dataset.pos) { var pd = (e.posicoes || []).find(function (x) { return String(x.id) === t.dataset.pos; }); if (pd) A.detalhePosicao(pd, S.saidas[pd.id]); }
         else if (t.id === 'pn-auto') toggleAuto();
         else if (t.id === 'pn-panico') A.panico();

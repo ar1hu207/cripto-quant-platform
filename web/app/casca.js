@@ -200,6 +200,9 @@
     try { var r = await A.api('/fechar', { id: p.id }); if (r.ok === false) { A.toast(r.erro, 'neg'); return; } A.toast(r.pnl == null ? 'Posição já estava fechada' : 'Posição fechada · P&L ' + F.money(r.pnl)); A.carregar(); }
     catch (err) { A.toast('Erro: ' + A.erroTxt(err), 'neg'); }
   }
+  async function stopNaEntrada(p) {
+    if (await dialogo({ titulo: 'Stop na entrada · ' + F.par(p.ativo), corpo: A.stop0.corpo(p), ok: 'Levar o stop para a entrada' })) await A.stop0.gravar(p);
+  }
   /* Detalhe da posição: a tela #pos do celular, numa janela. O conteúdo é o mesmo (A.posicao, app/comum.js) e se
      redesenha a cada retrato do backend enquanto a janela está aberta; se a posição fecha nesse meio tempo, a
      janela diz isso em vez de congelar o último P&L. "Fechar a mercado" daqui ainda passa pela confirmação. */
@@ -222,7 +225,7 @@
     off();
     if (ok && vivo) fecharPosicao(vivo);
   }
-  A.dialogo = dialogo; A.operarSinal = operarSinal; A.pularSinal = pularSinal; A.fecharPosicao = fecharPosicao; A.detalhePosicao = detalhePosicao;
+  A.dialogo = dialogo; A.operarSinal = operarSinal; A.pularSinal = pularSinal; A.fecharPosicao = fecharPosicao; A.stopNaEntrada = stopNaEntrada; A.detalhePosicao = detalhePosicao;
   /* A.statusEntrada, A.spark e A.contar moram em app/comum.js (compartilhados com o app do celular) */
 
   /* ================= páginas em construção (texto do mock, só o que não é número) ================= */

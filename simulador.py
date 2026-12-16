@@ -1088,6 +1088,7 @@ def _marcar_uma(pos, trail, eventos, cfg=None, precos=None, tp=None):
     if preco is None:
         preco = preco_ao_vivo(pos["ativo"])
     d = 1 if pos["direcao"] == "LONG" else -1
+    stop_lido = pos["stop"]
     # trailing: só sobe o stop (LONG) / só desce (SHORT). O `novo` só é aceito se andar a favor —
     # a catraca não muda de unidade, e um stop que anda para trás é um stop que o mercado escolhe.
     novo = _trailing_novo_stop(pos, preco, d, trail)
@@ -1115,9 +1116,13 @@ def _marcar_uma(pos, trail, eventos, cfg=None, precos=None, tp=None):
         except Exception as e:
             log(f"TP falhou {pos['ativo']} #{pos['id']}: {type(e).__name__}: {str(e)[:140]}", "error")
     pnl, _, _ = _pnl(pos, preco, cfg)
-    with db.conectar() as con:                              # persiste o stop trailado (sobe entre ciclos)
-        con.execute("UPDATE posicoes SET preco_atual=?, pnl=?, stop=? WHERE id=? AND status='aberta'",
-                    (preco, pnl, pos["stop"], pos["id"]))
+    # Persiste o stop trailado (sobe entre ciclos), mas só por cima do stop que ESTE ciclo leu.
+    # Entre a leitura e aqui há rede, e o dono pode ter levado o stop ao 0x0 nesse meio
+    # (`stop_na_entrada`): gravar o valor em memória devolveria o stop antigo em silêncio.
+    with db.conectar() as con:
+        con.execute("UPDATE posicoes SET preco_atual=?, pnl=?, "
+                    "stop=CASE WHEN stop IS ? THEN ? ELSE stop END WHERE id=? AND status='aberta'",
+                    (preco, pnl, stop_lido, pos["stop"], pos["id"]))
 
 
 def _plano_tps(pos, tp):
@@ -1221,6 +1226,44 @@ def _stop_na_entrada_apos_tp1(pos, plano, tp):
     s = pos["stop"]
     if not s or (d == 1 and e > s) or (d == -1 and e < s):
         pos["stop"] = e
+
+
+def stop_na_entrada(pos_id):
+    """[TP-5] O dono leva, a mão, o stop de UMA posição para o preço de entrada (o "0x0").
+
+    É o `_stop_na_entrada_apos_tp1` sem esperar o TP1, e decidido por posição. Só aperta: se o
+    stop já está na entrada ou além dela (trailing), nada muda. E só com a posição no lucro: do
+    outro lado da entrada o stop nasceria atravessado, e "proteger" viraria fechar a mercado.
+
+    Devolve {"stop", "mudou"}; recusa é ValueError, com o motivo que o dono lê. Na conta em
+    corretora quem troca a ordem é o `execucao`, e o livro só grava o que ela aceitou."""
+    with db.conectar() as con:
+        row = con.execute("SELECT * FROM posicoes WHERE id=? AND status='aberta'", (pos_id,)).fetchone()
+    if not row:
+        raise ValueError("a posição não está mais aberta")
+    pos = dict(row)
+    if pos.get("corretora"):
+        import execucao
+        return execucao.stop_na_entrada(pos)
+    e, d = float(pos["entrada"]), (1 if pos["direcao"] == "LONG" else -1)
+    if pos["stop"] and (e - float(pos["stop"])) * d <= 0:
+        return {"stop": float(pos["stop"]), "mudou": False}
+    recusa_stop_na_entrada(preco_ao_vivo(pos["ativo"]), e, d)
+    with db.conectar() as con:                              # catraca também na escrita: o worker pode ter trailado
+        n = con.execute("UPDATE posicoes SET stop=? WHERE id=? AND status='aberta' "
+                        "AND (stop IS NULL OR (? - stop) * ? > 0)", (e, pos_id, e, d)).rowcount
+        row = con.execute("SELECT stop FROM posicoes WHERE id=? AND status='aberta'", (pos_id,)).fetchone()
+    if not row:
+        raise ValueError("a posição fechou antes de o stop mudar")
+    log(f"#{pos_id} {pos['ativo']}: stop levado à entrada pelo dono ({pos['stop']} -> {row['stop']})")
+    return {"stop": float(row["stop"]), "mudou": bool(n)}
+
+
+def recusa_stop_na_entrada(preco, entrada, d):
+    """ValueError se o preço não está do lado do lucro: o stop na entrada dispararia na hora."""
+    if not (float(preco) - entrada) * d > 0:
+        raise ValueError(f"o preço ({float(preco):.6g}) não está no lucro em relação à entrada "
+                         f"({entrada:.6g}): o stop ali fecharia a posição na hora. O stop não mudou.")
 
 
 def fechar_parcial(pos, frac, motivo, preco_saida, plano, cfg=None, real=None):

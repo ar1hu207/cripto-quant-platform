@@ -165,3 +165,60 @@ def test_fechar_pelo_detalhe_ainda_pede_confirmacao():
     """A janela de detalhe nao manda /fechar: ela chama o `fecharPosicao`, que confirma."""
     m = re.search(r"async function detalhePosicao\(.*?\n  \}\n", _ler(WEB, "app", "casca.js"), re.S)
     assert m and "/fechar" not in m.group(0) and "fecharPosicao(vivo)" in m.group(0)
+
+
+def _stop0(pos, corpo):
+    """Roda `A.stop0` de verdade, com o comum.js inteiro, e devolve o que `corpo` imprimir."""
+    if not NODE:
+        pytest.skip("sem node")
+    js = ("var S=String;global.window={APX:{fmt:{px:S,f2:function(v){return v.toFixed(2)},par:S},on:function(){},esc:S,"
+          "modo:function(){return MODO}},matchMedia:function(){return{matches:false}}};var MODO='papel';"
+          "global.document={documentElement:{style:{setProperty:function(){}}},addEventListener:function(){}};"
+          "global.localStorage={getItem:function(){return null},setItem:function(){}};"
+          f"require({json.dumps(os.path.join(WEB, 'app', 'comum.js'))});var A=window.APX,p={json.dumps(pos)};{corpo}")
+    r = subprocess.run([NODE, "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+CURTA = {"id": 1, "ativo": "X/USDT", "direcao": "SHORT", "entrada": 600.0, "stop": 624.0,
+       "stop_abertura": 624.0, "preco_atual": 575.0}
+
+
+@pytest.mark.parametrize("muda,botao,origem", [
+    ({}, "ativo", ""),
+    ({"preco_atual": 600.0}, "apagado", ""),                    # em cima da entrada: fecharia na hora
+    ({"preco_atual": 606.0}, "apagado", ""),
+    ({"stop": 600.0}, "nenhum", "no 0x0"),
+    ({"stop": 600.1}, "nenhum", "no 0x0"),                       # o passo de preco da corretora
+    ({"stop": 580.0}, "nenhum", "movido pelo trailing"),
+    ({"stop": 615.0}, "ativo", "movido pelo trailing"),
+    ({"direcao": "LONG", "stop": 576.0, "stop_abertura": 576.0, "preco_atual": 606.0}, "ativo", ""),
+    ({"direcao": "LONG", "stop": 576.0, "stop_abertura": 576.0}, "apagado", ""),
+])
+def test_botao_do_0x0_so_aparece_quando_ha_o_que_apertar(muda, botao, origem):
+    r = _stop0({**CURTA, **muda}, "console.log(JSON.stringify([A.stop0.botao(p),A.stop0.origem(p)]))")
+    assert ("nenhum" if not r[0] else "apagado" if " disabled" in r[0] else "ativo") == botao
+    assert r[1] == origem
+
+
+def test_confirmacao_do_0x0_diz_o_que_muda_e_o_que_custa():
+    corpo = ("var c=function(a){return A.stop0.corpo(p,{config:{auto_trade:a}})};var r=[c('0')];MODO='binance';"
+             "r.push(c('1'));console.log(JSON.stringify(r))")
+    papel, real = _stop0(CURTA, corpo)
+    assert "624 → <b>600</b>" in papel and ">4.35%<" in papel
+    assert "folga é curta" not in papel and "outra posição" not in papel and "Conta real" not in papel
+    assert "pode abrir outra posição" in real and "Conta real" in real      # a vaga que ele libera
+    assert "folga é curta" in _stop0({**CURTA, "preco_atual": 597.0}, "console.log(JSON.stringify(A.stop0.corpo(p,{})))")
+
+
+def test_0x0_confirma_antes_de_gravar_e_grava_num_lugar_so():
+    """Computador confirma no dialogo, celular no arraste; o POST mora so no comum.js."""
+    comum, casca, m = (_ler(WEB, "app", *c) for c in (("comum.js",), ("casca.js",), ("m", "app.js")))
+    assert comum.count("'/stop-entrada'") == 1 and "stop-entrada" not in casca + m
+    for js, pede in ((casca, "dialogo("), (m, "slide:")):
+        f = re.search(r"async function stopNaEntrada\(.*?\n  \}\n", js, re.S).group(0)
+        assert f.index(pede) < f.index("A.stop0.gravar(p)")
+    for v in ("painel", "operar", "analise"):
+        js = _ler(WEB, "app", "views", v + ".js")
+        assert "A.stop0.botao(p)" in js and "A.stopNaEntrada(" in js, v
