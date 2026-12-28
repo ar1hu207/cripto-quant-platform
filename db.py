@@ -393,7 +393,7 @@ CONFIG_PADRAO = {
     "dx_exclusivo": "0",
     # [SC-1] Saida por cascata contra (`cascata.py`): fecha ANTES do stop a posicao perdedora que
     # esta sendo varrida por liquidacao do lado dela. off | sombra | ativo. Nasce off nas cinco;
-    # o dono pediu `ativo` na conta A em 11/12. Recusado na conta que opera em corretora.
+    # o dono pediu `ativo` na conta A em 11/12. Na conta em corretora so liga no servidor.
     "sc_modo": "off",
     # [LIVE-2] Onde as ordens sao EXECUTADAS. Nasce "papel": o comportamento de sempre, e nada
     # muda ate o dono trocar. "demo" = Binance Demo Trading (ordens de verdade, dinheiro

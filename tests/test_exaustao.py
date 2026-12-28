@@ -273,19 +273,29 @@ def test_o_barrado_e_gravado_fora_da_fila(banco, monkeypatch):
     assert [(x["status"], x["rejeicao"]) for x in linhas] == [("barrado_liq", "cascata: 2,0% do volume")]
 
 
-def test_a_conta_que_opera_em_corretora_nunca_roda_o_decisor(banco, monkeypatch):
+def test_na_conta_que_opera_em_corretora_a_chave_decide(banco, monkeypatch):
     monkeypatch.setenv("CORRETORA_HABILITADA", "1")
-    ch, linhas = _varrer(monkeypatch, {"ativos": "SOL/USDT", "timeframes": "30m", "dx_ativo": "1"})
-    assert ch == [] and linhas == []
+    ch, linhas = _varrer(monkeypatch, {"ativos": "SOL/USDT", "timeframes": "30m"})
+    assert ch == ["parar"] and linhas == []
+    ch, linhas = _varrer(monkeypatch, {"dx_ativo": "1"})
+    assert ch == ["iniciar", "pre", ("SOL/USDT", "30m")] and linhas[0]["status"] == "novo"
 
 
-def test_o_post_config_recusa_o_decisor_na_conta_que_opera_em_corretora(banco, monkeypatch):
+def test_o_painel_da_conta_do_dinheiro_nao_troca_o_motor(banco, monkeypatch):
     from fastapi.testclient import TestClient
     cli = TestClient(api.app, client=("127.0.0.1", 5555))
     monkeypatch.setenv("CORRETORA_HABILITADA", "1")
     assert cli.post("/config", json={"dx_ativo": "1"}).status_code == 422
+    assert cli.post("/config", json={"dx_exclusivo": "1"}).status_code == 200      # só restringe
+    api.config_local({"dx_ativo": "1"})                              # no servidor, liga
+    assert cli.post("/config", json={"dx_ativo": "1"}).status_code == 200          # reenvio
+    # soltar o exclusivo devolve o rompimento ao dinheiro; o lote inteiro cai junto
+    r = cli.post("/config", json={"dx_exclusivo": "0", "auto_nota_modo": "off"})
+    assert r.status_code == 422 and "dx_exclusivo" in str(r.json())
+    assert db.get_config()["dx_exclusivo"] == "1"
+    assert cli.post("/config", json={"dx_ativo": "0"}).status_code == 200          # parar pode
     monkeypatch.delenv("CORRETORA_HABILITADA")
-    assert cli.post("/config", json={"dx_ativo": "1"}).status_code == 200
+    assert cli.post("/config", json={"dx_ativo": "1", "dx_exclusivo": "0"}).status_code == 200
 
 
 # ------------------------------------------------------------------ a fila do auto-trader

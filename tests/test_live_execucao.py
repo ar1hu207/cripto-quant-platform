@@ -2731,3 +2731,68 @@ def test_stop_0x0_nao_recua_o_que_o_trailing_ja_levou_ao_lucro(cliente, conta):
     assert execucao._garantir_stop(conta, _pos(pid), 104.0)
     assert cliente.post("/stop-entrada", json={"id": pid}).json() == {"ok": True, "stop": 104.0, "mudou": False}
     assert _pos(pid)["stop"] == 104.0
+
+
+# ============================================================ [R-DX] o motor da A na conta R
+@pytest.fixture
+def cascata_armada(conta, monkeypatch):
+    """Uma posição perdendo na corretora, com a leitura de rede dizendo "cascata contra"."""
+    import cascata
+    pid, _ = _abrir(conta)
+    pos = execucao._posicao(pid)
+    r = abs(float(pos["entrada"]) - float(pos["stop"]))
+    d = 1 if pos["direcao"] == "LONG" else -1
+    conta.preco["BTC/USDT"] = float(pos["entrada"]) - d * 0.7 * r
+    nosso, outro = ("long", "short") if d == 1 else ("short", "long")
+    monkeypatch.setattr(cascata, "_ultima", {})
+    monkeypatch.setattr(cascata, "_extras", lambda a, ms: {
+        "preco_ini": float(pos["entrada"]), "qvol": 1e6, "oi_pct": None,
+        "liq": {nosso: 5000.0, outro: 0.0}})
+    db.set_config("sc_modo", "ativo", "teste")
+    return cascata, conta, pid
+
+
+def _disparos():
+    with db.conectar() as c:
+        return c.execute("SELECT COUNT(*) FROM saidas_cascata").fetchone()[0]
+
+
+def test_cascata_fecha_na_corretora_e_nao_deixa_ordem_para_tras(cascata_armada):
+    cascata, conta, pid = cascata_armada
+    simulador.atualizar()
+    assert cascata.verificar() == [(pid, "CASCATA")]
+    assert not conta.pos and not conta.abertas("STOP_MARKET")
+    with db.conectar() as c:
+        t = c.execute("SELECT motivo_saida, corretora FROM trades").fetchone()
+    assert tuple(t) == ("cascata-contra", "demo")
+
+
+def test_cascata_nao_decide_com_preco_velho(cascata_armada):
+    cascata, conta, pid = cascata_armada
+    simulador.atualizar()                                  # grava o preço ruim
+    conta.falhar["marks"] = RuntimeError("rede")
+    simulador.atualizar()                                  # a leitura deste ciclo falhou
+    assert cascata.verificar() == [] and conta.pos and conta.abertas("STOP_MARKET")
+    conta.falhar.clear()
+    simulador.atualizar()
+    assert cascata.verificar() == [(pid, "CASCATA")]
+
+
+def test_cascata_com_fechamento_recusado_mantem_o_stop_e_tenta_de_novo(cascata_armada):
+    cascata, conta, pid = cascata_armada
+    simulador.atualizar()
+    conta.falhar["fechar_mercado"] = C.OrdemRecusada("-4131 proteção de preço")
+    assert cascata.verificar(agora=1000.0) == []
+    assert cascata.verificar(agora=1100.0) == []
+    assert conta.pos and conta.abertas("STOP_MARKET") and _disparos() == 1
+    conta.falhar.clear()
+    assert cascata.verificar(agora=1200.0) == [(pid, "CASCATA")]
+    assert not conta.pos and _disparos() == 1
+
+
+def test_sinal_do_decisor_vira_ordem_com_o_stop_junto(post_only):
+    sid = semear_sinal()
+    with db.conectar() as c:
+        c.execute("UPDATE sinais SET tipo='exaustao' WHERE id=?", (sid,))
+    assert simulador.executar(sid, 50.0, 2)[0] == "ordem"
+    assert len(post_only.abertas("LIMIT")) == 1 and len(post_only.abertas("STOP_MARKET")) == 1

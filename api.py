@@ -728,11 +728,14 @@ CONFIG_RACIONAL = {
         "liquidações da Binance. NÃO É MEDIDO NO HISTÓRICO: liquidação não tem histórico, e as "
         "peças que têm reprovaram sozinhas (RSI(2) no T84, comprar fundo contra o d1 no T89); a "
         "única pista vizinha é o respiro a favor do d1 (T96-T98, +0,12 a +0,21R, sem voto). O juiz "
-        "é o placar ao vivo da aba Mercado contra B, C e D. Recusado na conta que opera em corretora."),
+        "é o placar ao vivo da aba Mercado contra B, C e D. Na conta que opera em corretora só "
+        "liga no servidor (`deploy/r.sh config`), por decisão do dono em 28/12/2026 de levar o "
+        "motor da A para a R; pelo painel, só desliga."),
     "dx_exclusivo": (
         "Nasce DESLIGADO. Ligado, o auto-trader só abre sinais do decisor de exaustão; os de "
         "tendência seguem gravados e com desfecho de 24 h. Decisão do dono para a conta A em "
-        "11/12/2026, para o placar do decisor não se misturar com o rompimento."),
+        "11/12/2026, para o placar do decisor não se misturar com o rompimento. Na conta que opera "
+        "em corretora, desligar (voltar a abrir rompimento) é só no servidor."),
     "sc_modo": (
         "Nasce OFF nas cinco contas. Saída por cascata contra (`cascata.py`, regra sc-v1, pedido "
         "do dono em 11/12/2026 depois do flush da abertura de Nova York): com a posição PERDENDO, "
@@ -744,7 +747,9 @@ CONFIG_RACIONAL = {
         "HISTÓRICO: liquidação não tem histórico, e toda saída dinâmica medida até hoje perdeu "
         "para a engessada (T50/T51, T71, T79); a pista a favor é do T22 (depois de cascata de "
         "alta o preço continua). O dono pediu `ativo` na conta A em 11/12, sabendo que o placar "
-        "da A passa a misturar o DX-1 e esta saída. Recusado na conta que opera em corretora."),
+        "da A passa a misturar o DX-1 e esta saída. Na conta que opera em corretora só liga no "
+        "servidor (28/12/2026), e só decide com a marcação do ciclo em dia: sem preço fresco, "
+        "quem protege é o stop que já está na corretora."),
     "risco_por_trade": (
         "VIVO 3%. A base (§5, linhas 178-182) põe 0,5-1% como conservador, 1-2% moderado e "
         "chama >3% de território de ruína em sequência de perdas. MANTIDO em 3% por decisão "
@@ -1163,12 +1168,6 @@ def _validar_cruzado(aceitos):
     propósito (`tests/test_sizing.py` trava isso, para o erro não virar 1x calado), então o
     "TETO de alavancagem" do painel deixava de ser teto. Recusar aqui fecha o caso sem mexer
     naquela decisão. O valor que não veio no corpo é o que está gravado."""
-    # [DX-1] Estratégia nova não entra na conta que opera em corretora pelo painel: lá a ordem é
-    # a escada do RUNBOOK-VM §0.1, e o decisor ainda não passou por ela.
-    if str(aceitos.get("dx_ativo", "0")) in _LIGADO and execucao.habilitada():
-        return ["'dx_ativo': o decisor de exaustão não liga na conta que opera em corretora"]
-    if str(aceitos.get("sc_modo", "off")) != "off" and execucao.habilitada():
-        return ["'sc_modo': a saída por cascata não liga na conta que opera em corretora"]
     if not {"auto_lev_min", "auto_lev_max"} & aceitos.keys():
         return []
     try:
@@ -2422,6 +2421,29 @@ LIMITES_DINHEIRO = {
 _LIGADO = ("1", "true", "True")
 
 
+def _troca_motor(aceitos, vigente):
+    """[R-DX] O que o lote muda no MOTOR da conta do dinheiro, como lista de recusas do painel.
+
+    Escolher a estratégia que gasta dinheiro de verdade é ato de quem está no servidor, como os
+    limites. Pelo painel passa o que só tira risco: desligar o decisor (com `dx_exclusivo` ligado
+    a conta para de abrir), desligar a saída por cascata (o stop na corretora segue) e ligar o
+    exclusivo. Reenviar o valor que já está gravado não é mudança."""
+    def ligado(cfg, k):
+        return str(cfg.get(k, "0")) in _LIGADO
+
+    recusa = []
+    if "dx_ativo" in aceitos and ligado(aceitos, "dx_ativo") and not ligado(vigente, "dx_ativo"):
+        recusa.append("dx_ativo")
+    if ("dx_exclusivo" in aceitos and ligado(vigente, "dx_exclusivo")
+            and not ligado(aceitos, "dx_exclusivo")):
+        recusa.append("dx_exclusivo")
+    if (str(aceitos.get("sc_modo", "off")) != "off"
+            and str(aceitos["sc_modo"]) != str(vigente.get("sc_modo", "off"))):
+        recusa.append("sc_modo")
+    return [f"'{k}': na conta do dinheiro o motor só muda no servidor "
+            f"(deploy/r.sh config {k}={aceitos[k]})" for k in recusa]
+
+
 def _num_limite(chave, v):
     try:
         x = float(v)
@@ -2442,7 +2464,7 @@ def _so_aperta(aceitos, vigente, local=False):
     em_binance = str(final.get("corretora") or "papel") == "binance"
     if local or not (em_binance or execucao.habilitada()):
         return []
-    recusados = []
+    recusados = _troca_motor(aceitos, vigente)
     # O canal de alerta é por onde o dono SABE que algo deu errado. Trocá-lo pela senha do
     # painel cegava o dono antes de ligar o bot; nesta conta, só no servidor.
     for k in ("telegram_token", "telegram_chat_id"):
