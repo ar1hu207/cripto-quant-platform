@@ -6,6 +6,7 @@ sinais, posições, ordens, trades, banca e resumo do ciclo. Na conta em correto
 chamadas à corretora.
 """
 import sqlite3
+import threading
 import time
 
 import pytest
@@ -42,6 +43,7 @@ def _semear(sinais):
 
 
 def _linhas():
+    motivos.esperar()
     with db.conectar() as c:
         return [dict(r) for r in c.execute("SELECT * FROM candidatos ORDER BY id")]
 
@@ -111,6 +113,7 @@ def test_vaga_no_meio_do_laco(monkeypatch):
                         cfg={"auto_max_posicoes": "1"})
     assert m == {"C00/USDT": "abriu", "C01/USDT": "vaga", "C02/USDT": "vaga"}
     assert [x["vagas_livres"] for x in linhas] == [1, 0, 0]
+    assert [x["alcance"] for x in linhas] == ["proprio", "so_fila", "so_fila"]
 
 
 @pytest.mark.parametrize("motivo,cfg,preparar", [
@@ -124,6 +127,7 @@ def test_ciclo_que_para_antes_da_fila(monkeypatch, motivo, cfg, preparar):
                         cfg=cfg, preparar=preparar)
     assert m == {"C00/USDT": motivo, "C01/USDT": motivo}
     assert {x["ativo"]: x["filtro"] for x in linhas} == {"C00/USDT": None, "C01/USDT": "nota"}
+    assert {x["alcance"] for x in linhas} == {"so_fila"}
 
 
 def test_portoes_do_laco(monkeypatch):
@@ -160,8 +164,10 @@ def test_mesmo_ativo(monkeypatch):
 def test_recusa_de_teto_e_o_resto_da_fila(monkeypatch):
     m, linhas = _iguais(monkeypatch, [S("C00/USDT", 90), S("C01/USDT", 80)],
                         cfg={"risco_aberto_max": "0.001"})
-    assert m == {"C00/USDT": "teto_risco", "C01/USDT": "teto_risco"}
-    assert "teto de risco" in linhas[0]["detalhe"]
+    assert m == {"C00/USDT": "teto_risco", "C01/USDT": "nao_avaliado"}
+    primeiro, segundo = linhas
+    assert "teto de risco" in primeiro["detalhe"] and primeiro["alcance"] == "proprio"
+    assert (segundo["alcance"], segundo["parada"]) == ("nao_avaliado", "teto_risco")
 
 
 def test_post_only_grava_a_ordem(monkeypatch):
@@ -217,6 +223,68 @@ def test_excecao_no_registro_nao_muda_o_ciclo(monkeypatch, onde):
     monkeypatch.setattr(motivos.Registro, onde, quebra)
     on, _ = _rodar(monkeypatch, "1", [S("C00/USDT")], cfg=cfg)
     assert off == on
+
+
+@pytest.mark.parametrize("erro_em", ["C01/USDT", "C00/USDT"])
+def test_ciclo_que_quebra_no_meio_ainda_grava(monkeypatch, erro_em):
+    original = autotrader._alavancagem
+
+    def quebra(cfg, conv, stop_dist=None, ativo=None):
+        if ativo == erro_em:
+            raise RuntimeError("defeito")
+        return original(cfg, conv, stop_dist, ativo)
+    monkeypatch.setattr(autotrader, "_alavancagem", quebra)
+    estados = []
+    for chave in ("0", "1"):
+        with bp.Ambiente(T0, cfg=dict(BASE, grava_motivos=chave), banca=10000.0) as amb:
+            amb.precos.mapa = {a: 100.0 for a in ATIVOS}
+            _semear([S("C00/USDT", 90), S("C01/USDT", 80), S("C02/USDT", 40)])
+            with pytest.raises(RuntimeError, match="defeito"):    # o erro continua subindo
+                autotrader.auto_executar(None)
+            estados.append(_estado({})[0])
+            linhas = _linhas()
+    assert estados[0] == estados[1]
+    m = {x["ativo"]: (x["motivo"], x["parada"]) for x in linhas}
+    sem = ("nao_avaliado", motivos.ERRO_NO_CICLO)
+    assert m["C02/USDT"] == ("nota", None)
+    assert m["C01/USDT"] == sem
+    assert m["C00/USDT"] == (("abriu", None) if erro_em == "C01/USDT" else sem)
+
+
+def test_escrita_lenta_nao_segura_o_ciclo(monkeypatch):
+    solta = threading.Event()
+    original = motivos.Registro._gravar
+
+    def lenta(self):
+        solta.wait(30)
+        original(self)
+    monkeypatch.setattr(motivos.Registro, "_gravar", lenta)
+    monkeypatch.setattr(motivos, "LIMITE_S", 0.2)
+    with bp.Ambiente(T0, cfg=dict(BASE, grava_motivos="1"), banca=10000.0) as amb:
+        amb.precos.mapa = {a: 100.0 for a in ATIVOS}
+        _semear([S("C00/USDT")])
+        try:
+            t = time.monotonic()
+            res = autotrader.auto_executar(None)
+            assert time.monotonic() - t < 5                   # a escrita segue presa
+            assert motivos._escritor.is_alive()
+            assert [a["ativo"] for a in res["abertos"]] == ["C00/USDT"]
+            primeira = motivos._escritor
+            _semear([S("C01/USDT")])
+            autotrader.auto_executar(None)                    # descarta, não enfileira
+            assert motivos._escritor is primeira
+        finally:
+            solta.set()
+        assert [(x["ativo"], x["motivo"]) for x in _linhas()] == [("C00/USDT", "abriu")]
+
+
+def test_listas_fechadas(monkeypatch):
+    linhas = []
+    for cfg in ({}, {"auto_max_posicoes": "0"}, {"risco_aberto_max": "0.001"}):
+        linhas += _rodar(monkeypatch, "1", [S("C00/USDT"), S("C01/USDT")], cfg=cfg)[1]
+    assert {x["alcance"] for x in linhas} == set(motivos.ALCANCES)
+    assert {x["motivo"] for x in linhas} <= set(motivos.MOTIVOS)
+    assert {x["parada"] for x in linhas} <= set(motivos.MOTIVOS) | {None, motivos.ERRO_NO_CICLO}
 
 
 def test_banco_antigo_ganha_a_tabela(banco):

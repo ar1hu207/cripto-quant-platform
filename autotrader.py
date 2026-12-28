@@ -431,11 +431,22 @@ def auto_executar(saidas=None):
     if not _verdade(cfg.get("auto_trade", "0")):
         return {"ativo": False}
 
+    reg = motivos.Registro(cfg)                       # [G2] só grava; desligado, não faz nada
+    try:
+        return _ciclo(cfg, saidas, reg)
+    except Exception as e:
+        reg.quebrou(e)                                # o ciclo que quebra também deixa registro
+        raise
+    finally:
+        reg.gravar()                                  # depois de tudo decidido
+
+
+def _ciclo(cfg, saidas, reg):
+    """O corpo do `auto_executar`, com o auto_trade já conferido."""
     res = {"ativo": True, "abertos": [], "fechados": [], "rejeitados": [],
            "caps_geometria": 0, "ts": str(pd.Timestamp.now())}
     caps_antes = CAPS_GEOMETRIA["total"]              # [P1-11] quantos caps ESTE ciclo produziu
     capt_antes = CAPS_TAMANHO["total"]                # [P2-39] idem, para o teto de tamanho
-    reg = motivos.Registro(cfg)                       # [G2] só grava; desligado, não faz nada
 
     # 1) auto-fechar (scalp em reversão+lucro) — DESLIGADO quando o trailing está ativo:
     #    com trailing, deixamos o lucro correr e quem fecha o vencedor é o trailing stop, não o scalp.
@@ -496,6 +507,7 @@ def auto_executar(saidas=None):
             return 0
 
     novos = db.listar("sinais", 80, "WHERE status='novo'")
+    reg.na_fila(novos)
     cands = []
     for s in novos:
         barrado = filtro(s)
@@ -675,8 +687,7 @@ def auto_executar(saidas=None):
             reg.marcar(s, None, slots, erro=e)
             continue
 
-    reg.resto(cands, parou, vistos, slots)
-    reg.gravar()                                      # [G2] depois de tudo decidido
+    reg.resto(parou, vistos, slots)
     res["caps_geometria"] = CAPS_GEOMETRIA["total"] - caps_antes
     res["caps_tamanho"] = CAPS_TAMANHO["total"] - capt_antes
     if res["abertos"] or res["fechados"]:

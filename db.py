@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS equity(ts TEXT, banca REAL, equity_total REAL);
 -- Uma linha por (sinal, motivo, filtro); a repeticao soma `n`. Horas em UTC, ms.
 CREATE TABLE IF NOT EXISTS candidatos(
   id INTEGER PRIMARY KEY AUTOINCREMENT, sinal_id INTEGER, ativo TEXT, tf TEXT, tipo TEXT,
-  direcao TEXT, motivo TEXT, filtro TEXT, detalhe TEXT, n INTEGER,
+  direcao TEXT, motivo TEXT, alcance TEXT, filtro TEXT, parada TEXT, detalhe TEXT, n INTEGER,
   fato_ms INTEGER, disponivel_ms INTEGER, primeira_ms INTEGER, ultima_ms INTEGER,
   vagas_max INTEGER, vagas_livres INTEGER, posicoes INTEGER, ordens INTEGER,
   posicao_id INTEGER, ordem_id INTEGER);
