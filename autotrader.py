@@ -22,6 +22,7 @@ import math
 import pandas as pd
 
 import db
+import motivos
 import simulador
 import tendencia
 from logbot import log
@@ -370,6 +371,59 @@ def _entradas_recentes(agora, janela_min):
     return n
 
 
+def _em_cooldown(cfg, agora):
+    """Ativos fechados há menos de `auto_cooldown_min` (evita churn abre→fecha→reabre)."""
+    cooldown_min = float(cfg.get("auto_cooldown_min", 30))
+    corte_cd = str(agora - pd.Timedelta(minutes=cooldown_min))
+    with db.conectar() as con:
+        return {r["ativo"] for r in con.execute(
+            "SELECT DISTINCT ativo FROM trades WHERE fechado_em >= ?", (corte_cd,))}
+
+
+def _filtro_fila(cfg, agora, ativos_abertos, em_cooldown):
+    """Os filtros da fila: `f(sinal)` devolve o PRIMEIRO que o barra, ou None (é candidato).
+    Uma função só para a decisão e para o registro do [G2], que assim não divergem."""
+    conv_min = float(cfg.get("auto_conviccao_min", cfg.get("min_conviccao", 55)))
+    fresh_min = float(cfg.get("auto_freshness_min", 12))
+    exige_fluxo = _verdade(cfg.get("exigir_fluxo", "1"))
+    # [DX-1] `dx_exclusivo`: a conta roda SÓ o decisor de exaustão (decisão do dono em 11/12 para
+    # a conta A, para a medição dele não se misturar com a tendência). Filtro na FILA, e não no
+    # scan: os sinais de tendência seguem gravados e ganham o desfecho de 24 h, então a comparação
+    # das duas regras no mesmo período continua possível na própria conta.
+    so_dx = _verdade(cfg.get("dx_exclusivo", "0"))
+
+    def fresco(s):
+        try:
+            return (agora - pd.Timestamp(s["ts"])).total_seconds() <= fresh_min * 60
+        except Exception:
+            return False
+
+    def filtro(s):
+        if so_dx and s.get("tipo") != "exaustao":
+            return "so_dx"
+        if not (s["conviccao"] or 0) >= conv_min:
+            return "nota"
+        if s["ativo"] in ativos_abertos:
+            return "ativo_ocupado"
+        if s["ativo"] in em_cooldown:
+            return "descanso"
+        if not fresco(s):
+            return "idade"
+        if exige_fluxo and not _fluxo_checado(s):      # [P2-9] fluxo n/d: o bot nao opera
+            return "fluxo_nd"
+        return None
+
+    return filtro
+
+
+def _filtro_de_agora(cfg):
+    """O `_filtro_fila` montado do zero, para o [G2] quando o ciclo sai antes da fila."""
+    abertas = (db.listar("posicoes", 200, "WHERE status='aberta'")
+               + db.listar("ordens", 200, "WHERE status='pendente'"))
+    agora = pd.Timestamp.now()
+    return _filtro_fila(cfg, agora, {p["ativo"] for p in abertas}, _em_cooldown(cfg, agora))
+
+
 def auto_executar(saidas=None):
     """Roda 1 ciclo do auto-trader. `saidas` = lista do avaliar_saida (pra auto-fechar).
     Retorna resumo das ações (pra UI/log). Sem efeito se auto_trade desligado."""
@@ -381,6 +435,7 @@ def auto_executar(saidas=None):
            "caps_geometria": 0, "ts": str(pd.Timestamp.now())}
     caps_antes = CAPS_GEOMETRIA["total"]              # [P1-11] quantos caps ESTE ciclo produziu
     capt_antes = CAPS_TAMANHO["total"]                # [P2-39] idem, para o teto de tamanho
+    reg = motivos.Registro(cfg)                       # [G2] só grava; desligado, não faz nada
 
     # 1) auto-fechar (scalp em reversão+lucro) — DESLIGADO quando o trailing está ativo:
     #    com trailing, deixamos o lucro correr e quem fecha o vencedor é o trailing stop, não o scalp.
@@ -399,6 +454,7 @@ def auto_executar(saidas=None):
     g = simulador.guarda_risco()
     if g["trava_dia"]:
         res["motivo"] = "trava diária ativa"
+        reg.parar("trava_diaria", lambda: _filtro_de_agora(cfg))
         return res
 
     # 3) slots livres
@@ -412,6 +468,7 @@ def auto_executar(saidas=None):
     slots = max_pos - len(abertas)
     if slots <= 0:
         res["motivo"] = f"limite de posições ({max_pos}) atingido"
+        reg.parar("vaga", lambda: _filtro_de_agora(cfg))
         return res
     ativos_abertos = {p["ativo"] for p in abertas}
 
@@ -425,23 +482,12 @@ def auto_executar(saidas=None):
     budget = (banca * exp_max - margem_aberta) if exp_max > 0 else float("inf")
     if banca <= 0 or budget < min_valor:
         res["motivo"] = "sem margem/banca disponível"
+        reg.parar("margem", lambda: _filtro_de_agora(cfg))
         return res
 
     # 5) cooldown: não reabre ativos fechados há pouco (evita churn abre→fecha→reabre)
-    conv_min = float(cfg.get("auto_conviccao_min", cfg.get("min_conviccao", 55)))
-    fresh_min = float(cfg.get("auto_freshness_min", 12))
-    cooldown_min = float(cfg.get("auto_cooldown_min", 30))
     agora = pd.Timestamp.now()
-    corte_cd = str(agora - pd.Timedelta(minutes=cooldown_min))
-    with db.conectar() as con:
-        em_cooldown = {r["ativo"] for r in con.execute(
-            "SELECT DISTINCT ativo FROM trades WHERE fechado_em >= ?", (corte_cd,))}
-
-    def fresco(s):
-        try:
-            return (agora - pd.Timestamp(s["ts"])).total_seconds() <= fresh_min * 60
-        except Exception:
-            return False
+    filtro = _filtro_fila(cfg, agora, ativos_abertos, _em_cooldown(cfg, agora))
 
     def ts_val(s):
         try:
@@ -449,20 +495,16 @@ def auto_executar(saidas=None):
         except Exception:
             return 0
 
-    exige_fluxo = _verdade(cfg.get("exigir_fluxo", "1"))
-    # [DX-1] `dx_exclusivo`: a conta roda SÓ o decisor de exaustão (decisão do dono em 11/12 para
-    # a conta A, para a medição dele não se misturar com a tendência). Filtro na FILA, e não no
-    # scan: os sinais de tendência seguem gravados e ganham o desfecho de 24 h, então a comparação
-    # das duas regras no mesmo período continua possível na própria conta.
-    so_dx = _verdade(cfg.get("dx_exclusivo", "0"))
     novos = db.listar("sinais", 80, "WHERE status='novo'")
-    cands = [s for s in novos
-             if (not so_dx or s.get("tipo") == "exaustao")
-             and (s["conviccao"] or 0) >= conv_min
-             and s["ativo"] not in ativos_abertos
-             and s["ativo"] not in em_cooldown
-             and fresco(s)
-             and not (exige_fluxo and not _fluxo_checado(s))]   # [P2-9] fluxo n/d: o bot nao opera
+    cands = []
+    for s in novos:
+        barrado = filtro(s)
+        if barrado is None:
+            cands.append(s)
+        else:
+            reg.marcar(s, barrado, slots)
+    if len(novos) >= 80:
+        reg.fora_do_lote(novos, slots)
     cands.sort(key=lambda s: (-(s["conviccao"] or 0), -ts_val(s)))   # melhor convicção; empate -> mais fresco
     # [NT-1] Com `auto_nota_modo=ordenar`, a vaga vai para a maior nota do M2 (`sinais.nota`). Só
     # ORDENA: o laço abaixo é o mesmo, com os mesmos portões, então nada que abriria deixa de
@@ -520,14 +562,18 @@ def auto_executar(saidas=None):
     res["esticado"] = []                              # [EST-1] {ativo, ret7, acao: veto|meio}
     res["dvol"] = []                                  # [DV-2] {ativo, pct}: não abriu, opções caras
     vistos = set()
+    parou = None                                      # [G2] por que o laço saiu antes do fim
     for s in cands:
         if slots <= 0 or budget < min_valor:
+            parou = "vaga" if slots <= 0 else "margem"
             break
         if s["ativo"] in vistos:                          # 1 entrada por ativo por ciclo
+            reg.marcar(s, "mesmo_ativo", slots)
             continue
         lado_s = str(s["direcao"] or "").upper()
         if rajada is not None and rajada.get(lado_s, 0) >= rajada_max:
             res["rajada"].append(s["ativo"])
+            reg.marcar(s, "rajada", slots)
             continue
         # [TD-1] Só a favor da tendência do diário (T38). Dentro do laço, e não na lista de
         # candidatos, para que o slot recusado vá para o próximo sinal -- foi assim que o
@@ -537,9 +583,11 @@ def auto_executar(saidas=None):
             try:
                 if not tendencia.permite(s["ativo"], s["direcao"], modo_tend):
                     res["contra_tendencia"].append(s["ativo"])
+                    reg.marcar(s, "diario_contra", slots)
                     continue
             except Exception as e:
                 res["rejeitados"].append({"ativo": s["ativo"], "erro": f"tendência n/d: {e}"})
+                reg.marcar(s, "diario_indisponivel", slots)
                 continue
         # [EST-1] Rede falhou: pula no ciclo, como o [TD-1] -- com a chave ligada, abrir sem
         # saber o diário seria abrir inteira justamente a venda que ela existe para segurar.
@@ -547,15 +595,18 @@ def auto_executar(saidas=None):
             frac_est, r7 = _esticado(modo_est, corte_est, s, veto7_est, corte1_est)
         except Exception as e:
             res["rejeitados"].append({"ativo": s["ativo"], "erro": f"diário n/d: {e}"})
+            reg.marcar(s, "diario_indisponivel", slots)
             continue
         if frac_est == 0.0:                               # veto: o sinal segue 'novo', a vaga anda
             res["esticado"].append({"ativo": s["ativo"], "ret7": r7, "acao": "veto"})
+            reg.marcar(s, "diario_esticado", slots)
             continue
         # [DV-2] Opções do BTC caras: não abre. Como o veto acima, o sinal segue 'novo' e a vaga
         # vai para o próximo candidato -- foi assim que a carteira do T63 mediu. Sem rede aqui: a
         # leitura já está no sinal, gravada pelo scan ([DV-1]).
         if _dvol_alto(cfg, s):
             res["dvol"].append({"ativo": s["ativo"], "pct": s.get("dvol_pct")})
+            reg.marcar(s, "dvol", slots)
             continue
         # [P1-11] a lev sai da convicção e passa pelo cap geométrico ANTES de dimensionar: a
         # margem tem de ser calculada sobre a alavancagem que vai ser aberta de fato. O
@@ -570,12 +621,14 @@ def auto_executar(saidas=None):
         valor = _tamanho(banca, risco_frac * frac_ag * frac_est, lev, s["preco"], s["stop_sugerido"], max_frac,
                          ativo=s["ativo"])
         if valor <= 0:                                    # banca não comporta: pula
+            reg.marcar(s, "tamanho", slots)
             continue
         # TRUNCA, não arredonda: `round(budget, 2)` subia até meio centavo ACIMA do orçamento, o
         # `abrir()` recusava por "teto de margem" e o `break` abaixo encerrava o ciclo. O sinal
         # seguia 'novo' e a recusa se repetia a cada 15 s até ele expirar.
         valor = min(valor, math.floor(budget * 100) / 100)   # não passa do teto de margem restante
         if valor < min_valor:
+            parou = "margem"
             break
         try:
             # [EX-1] O bot tambem passa pelo `executar`: com `exec_modo=post_only` ele COLOCA a
@@ -588,6 +641,9 @@ def auto_executar(saidas=None):
             # mesmo lock em que o pânico desliga.
             tipo, ident = simulador.executar(s["id"], valor, lev, exige_auto=True)
             pid = ident if tipo == "posicao" else None
+            seco = (tipo == "ordem" and simulador._em_corretora(cfg)
+                    and _verdade(cfg.get("corretora_dry_run", "0")))
+            reg.marcar(s, "dry_run" if seco else "abriu", slots, tipo=tipo, ident=ident)
             res["abertos"].append({"ativo": s["ativo"], "direcao": s["direcao"], "tf": s.get("tf"),
                                    "valor": valor, "lev": lev, "conviccao": s["conviccao"] or 0,
                                    "pid": pid, "tipo": tipo, "ordem_id": ident if tipo == "ordem" else None})
@@ -609,13 +665,18 @@ def auto_executar(saidas=None):
                             (s["ativo"], s["id"]))
         except ValueError as e:
             res["rejeitados"].append({"ativo": s["ativo"], "erro": str(e)})
+            reg.marcar(s, None, slots, erro=e)
             if "teto" in str(e) or "trava" in str(e) or "desligado" in str(e):
+                parou = motivos.de_excecao(e)
                 break                                     # teto/trava/pânico: o ciclo acabou
         except Exception as e:                            # rede/etc: pula o candidato, não derruba o ciclo
             res["rejeitados"].append({"ativo": s["ativo"], "erro": f"falha: {e}"})
             log(f"auto-trader abrir erro {s['ativo']}: {e}", "error")
+            reg.marcar(s, None, slots, erro=e)
             continue
 
+    reg.resto(cands, parou, vistos, slots)
+    reg.gravar()                                      # [G2] depois de tudo decidido
     res["caps_geometria"] = CAPS_GEOMETRIA["total"] - caps_antes
     res["caps_tamanho"] = CAPS_TAMANHO["total"] - capt_antes
     if res["abertos"] or res["fechados"]:
