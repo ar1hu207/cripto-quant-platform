@@ -391,6 +391,9 @@ CONFIG_PADRAO = {
     # tendencia segue gravando sinais, para o desfecho de 24 h continuar medindo as duas).
     "dx_ativo": "0",
     "dx_exclusivo": "0",
+    # [G2] Grava por que cada sinal nao abriu (`motivos.py`, em `gravacao-trading.db`). So
+    # gravacao: nenhuma regra le. Nasce desligada.
+    "grava_motivos": "0",
     # [SC-1] Saida por cascata contra (`cascata.py`): fecha ANTES do stop a posicao perdedora que
     # esta sendo varrida por liquidacao do lado dela. off | sombra | ativo. Nasce off nas cinco;
     # o dono pediu `ativo` na conta A em 11/12. Na conta em corretora so liga no servidor.

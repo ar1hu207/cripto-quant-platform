@@ -660,6 +660,7 @@ CONFIG_CATALOGO = {
     # [DX-1] decisor de exaustão (exaustao.py) e o coletor de liquidações que sobe com ele
     "dx_ativo":             ("bool",),
     "dx_exclusivo":         ("bool",),
+    "grava_motivos":        ("bool",),
     # [SC-1] saída por cascata contra (cascata.py): fecha a perdedora antes do stop
     "sc_modo":              ("enum", cascata.MODOS),
     # [LIVE-2] conta em corretora (execucao.py). `corretora` é a chave que troca papel por
@@ -719,6 +720,9 @@ CONFIG_CATALOGO = {
 # Formato: texto por chave, servido pelo `GET /catalogo`. Chave sem racional aqui é chave sem
 # decisão registrada — e o `None` no catálogo diz isso em vez de inventar uma justificativa.
 CONFIG_RACIONAL = {
+    "grava_motivos": (
+        "Nasce DESLIGADA. Ligada, o auto-trader grava por que cada sinal não abriu (tabela "
+        "`candidatos`). Não muda entrada, saída, tamanho nem risco."),
     "dx_ativo": (
         "Nasce DESLIGADO nas cinco contas. Liga o decisor de exaustão (`exaustao.py`, regra dx-v1, "
         "pedido do dono em 11/12/2026): entra A FAVOR do diário (d1) quando o movimento contrário "
