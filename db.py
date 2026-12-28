@@ -124,15 +124,6 @@ CREATE TABLE IF NOT EXISTS trades(
 
 CREATE TABLE IF NOT EXISTS equity(ts TEXT, banca REAL, equity_total REAL);
 
--- [G2] Por que cada candidato nao abriu (`motivos.py`, chave `grava_motivos`). So gravacao.
--- Uma linha por (sinal, motivo, filtro); a repeticao soma `n`. Horas em UTC, ms.
-CREATE TABLE IF NOT EXISTS candidatos(
-  id INTEGER PRIMARY KEY AUTOINCREMENT, sinal_id INTEGER, ativo TEXT, tf TEXT, tipo TEXT,
-  direcao TEXT, motivo TEXT, alcance TEXT, filtro TEXT, parada TEXT, detalhe TEXT, n INTEGER,
-  fato_ms INTEGER, disponivel_ms INTEGER, primeira_ms INTEGER, ultima_ms INTEGER,
-  vagas_max INTEGER, vagas_livres INTEGER, posicoes INTEGER, ordens INTEGER,
-  posicao_id INTEGER, ordem_id INTEGER);
-
 CREATE TABLE IF NOT EXISTS config(chave TEXT PRIMARY KEY, valor TEXT);
 
 -- [F-15][N-26] Auditoria de config. A pergunta que nasceu sem resposta na analise de
@@ -400,7 +391,7 @@ CONFIG_PADRAO = {
     # tendencia segue gravando sinais, para o desfecho de 24 h continuar medindo as duas).
     "dx_ativo": "0",
     "dx_exclusivo": "0",
-    # [G2] Grava na tabela `candidatos` por que cada sinal nao abriu (`motivos.py`). So
+    # [G2] Grava por que cada sinal nao abriu (`motivos.py`, em `gravacao-trading.db`). So
     # gravacao: nenhuma regra le. Nasce desligada.
     "grava_motivos": "0",
     # [SC-1] Saida por cascata contra (`cascata.py`): fecha ANTES do stop a posicao perdedora que
@@ -649,8 +640,6 @@ def _migrar(c):
 # aqui vai o indice. Medido em banco sintetico de 1 ano: 255 ms -> 0 ms.
 INDICES = [
     "CREATE INDEX IF NOT EXISTS idx_equity_ts ON equity(ts)",
-    # [G2] o registro procura a linha do (sinal, motivo) a cada ciclo
-    "CREATE INDEX IF NOT EXISTS idx_candidatos_sinal ON candidatos(sinal_id, motivo)",
     "CREATE INDEX IF NOT EXISTS idx_equity_dia ON equity(substr(ts,1,10))",
     "CREATE INDEX IF NOT EXISTS idx_trades_fechado ON trades(fechado_em)",
     # [EX-1] O worker varre ordens pendentes a cada ciclo (15s). Sem indice isso e full scan

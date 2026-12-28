@@ -5,6 +5,8 @@ A prova central é `_iguais`: o mesmo cenário com a chave desligada e ligada te
 sinais, posições, ordens, trades, banca e resumo do ciclo. Na conta em corretora, com as mesmas
 chamadas à corretora.
 """
+import contextlib
+import os
 import sqlite3
 import threading
 import time
@@ -14,6 +16,7 @@ import pytest
 import autotrader
 import db
 import execucao
+import gravacao
 import motivos
 import simulador
 import tendencia
@@ -43,9 +46,34 @@ def _semear(sinais):
 
 
 def _linhas():
-    motivos.esperar()
-    with db.conectar() as c:
-        return [dict(r) for r in c.execute("SELECT * FROM candidatos ORDER BY id")]
+    assert gravacao.esperar()
+    if not os.path.exists(gravacao.caminho()):
+        return []
+    con = sqlite3.connect(gravacao.caminho())
+    con.row_factory = sqlite3.Row
+    try:
+        return [dict(r) for r in con.execute("SELECT * FROM candidatos ORDER BY id")]
+    finally:
+        con.close()
+
+
+@contextlib.contextmanager
+def _escrita_presa(monkeypatch):
+    """A thread de escrita fica dentro da transação, com a trava do arquivo dela na mão, até o
+    fim do bloco: é o commit que não volta."""
+    solta, presa = threading.Event(), threading.Event()
+    original = motivos._upsert
+
+    def lenta(con, linhas, agora):
+        original(con, linhas, agora)
+        presa.set()
+        solta.wait(60)
+    monkeypatch.setattr(motivos, "_upsert", lenta)
+    try:
+        yield presa
+    finally:
+        solta.set()
+        assert gravacao.esperar()
 
 
 def _estado(res):
@@ -199,28 +227,136 @@ def test_motivo_repetido_soma_e_motivo_novo_abre_linha(monkeypatch):
         assert linhas[0]["primeira_ms"] <= linhas[0]["ultima_ms"] <= linhas[1]["primeira_ms"]
 
 
-def test_banco_travado_nao_derruba_nem_segura_o_ciclo(banco):
+def _registrar(sinal_id=1):
     reg = motivos.Registro(dict(db.get_config(), grava_motivos="1"))
-    reg.marcar({"id": 1, "ativo": "X", "ts": TS}, "nota")
-    trava = sqlite3.connect(db.DB)
+    reg.marcar({"id": sinal_id, "ativo": "X", "ts": TS}, "nota")
+    reg.gravar()
+
+
+def test_arquivo_travado_so_perde_o_registro(banco, monkeypatch):
+    monkeypatch.setattr(gravacao, "ESPERA_S", 0.1)
+    _registrar()
+    assert gravacao.esperar()
+    trava = sqlite3.connect(gravacao.caminho())
     trava.execute("BEGIN IMMEDIATE")
     try:
-        t = time.monotonic()
-        reg.gravar()                                          # não levanta
-        assert time.monotonic() - t < 3
+        _registrar(2)                                         # não levanta nem espera
+        assert gravacao.esperar()
     finally:
         trava.rollback()
         trava.close()
-    assert _linhas() == []
+    assert [x["sinal_id"] for x in _linhas()] == [1]
 
 
-@pytest.mark.parametrize("onde", ["_marcar", "_gravar", "_vagas", "_parar"])
+def test_nunca_escreve_no_trading_db(banco):
+    with db.conectar() as c:
+        antes = list(c.iterdump())
+    _registrar()
+    assert [x["sinal_id"] for x in _linhas()] == [1]
+    with db.conectar() as c:
+        assert list(c.iterdump()) == antes
+        assert not c.execute("SELECT 1 FROM sqlite_master WHERE name='candidatos'").fetchone()
+    assert os.path.dirname(gravacao.caminho()) == os.path.dirname(os.path.abspath(db.DB))
+
+
+def test_chave_desligada_nem_cria_o_arquivo(monkeypatch):
+    with bp.Ambiente(T0, cfg=dict(BASE, grava_motivos="0"), banca=10000.0) as amb:
+        amb.precos.mapa = {a: 100.0 for a in ATIVOS}
+        _semear([S("C00/USDT")])
+        assert autotrader.auto_executar(None)["abertos"]
+        assert gravacao.esperar()
+        assert not os.path.exists(gravacao.caminho())
+
+
+def test_escrita_presa_nao_atrasa_abrir_nem_fechar(monkeypatch):
+    """A falha que motivou o arquivo próprio: escrita presa por mais de 30 s segurando o banco
+    fazia o `fechar()` dar "database is locked". Aqui o caminho do dinheiro espera a trava do
+    `trading.db` por 0,1 s em vez de 30: qualquer disputa estoura na hora."""
+    conectar = db.conectar
+
+    @contextlib.contextmanager
+    def impaciente():
+        with conectar() as con:
+            con.execute("PRAGMA busy_timeout=100")
+            yield con
+
+    with bp.Ambiente(T0, cfg=dict(BASE, grava_motivos="1"), banca=10000.0) as amb:
+        amb.precos.mapa = {a: 100.0 for a in ATIVOS}
+        _semear([S("C00/USDT")])
+        monkeypatch.setattr(db, "conectar", impaciente)
+        with _escrita_presa(monkeypatch) as presa:
+            autotrader.auto_executar(None)
+            assert presa.wait(5)                              # a transação está aberta e presa
+            _semear([S("C01/USDT")])
+            t = time.monotonic()
+            res = autotrader.auto_executar(None)              # abre com a escrita presa
+            pid = res["abertos"][0]["pid"]
+            simulador.fechar(pid, "teste")                    # e fecha
+            assert time.monotonic() - t < 5
+            with db.conectar() as c:
+                assert c.execute("SELECT COUNT(*) FROM trades").fetchone()[0] == 1
+        linhas = _linhas()
+    assert [(x["ativo"], x["motivo"]) for x in linhas] == [("C00/USDT", "abriu"),
+                                                           ("C01/USDT", "abriu")]
+
+
+def test_fila_cheia_descarta_conta_e_nao_espera(banco, monkeypatch):
+    antes = gravacao.descartados
+    with _escrita_presa(monkeypatch) as presa:
+        _registrar(0)
+        assert presa.wait(5)
+        t = time.monotonic()
+        for i in range(1, gravacao.LIMITE_FILA + 4):
+            _registrar(i)
+        assert time.monotonic() - t < 10
+        assert gravacao.descartados - antes == 3
+    assert len(_linhas()) == gravacao.LIMITE_FILA + 1
+
+
+def test_arquivo_com_esquema_antigo_ganha_as_colunas(banco):
+    con = sqlite3.connect(gravacao.caminho())
+    con.execute("CREATE TABLE candidatos(id INTEGER PRIMARY KEY AUTOINCREMENT, sinal_id INTEGER, "
+                "motivo TEXT, filtro TEXT, n INTEGER)")
+    con.execute("INSERT INTO candidatos(sinal_id,motivo,n) VALUES(7,'vaga',1)")
+    con.commit()
+    con.close()
+    _registrar()
+    antiga, nova = _linhas()
+    assert (antiga["sinal_id"], antiga["alcance"]) == (7, None)
+    assert (nova["sinal_id"], nova["alcance"], nova["n"]) == (1, "proprio", 1)
+
+
+def test_id_repetido_de_outro_banco_nao_soma(banco):
+    for ts in (TS, TS_VELHO):
+        reg = motivos.Registro(dict(db.get_config(), grava_motivos="1"))
+        reg.marcar({"id": 1, "ativo": "X", "ts": ts}, "nota")
+        reg.gravar()
+    assert [x["n"] for x in _linhas()] == [1, 1]
+
+
+def test_nome_fora_da_rotacao_do_backup(banco, tmp_path):
+    import fnmatch
+    copia = os.path.basename(gravacao.caminho())
+    base = os.path.splitext(os.path.basename(db.DB))[0]
+    assert not fnmatch.fnmatch(copia, base + "-*.db")
+    assert copia.endswith(".db")                              # coberto pelo `*.db` do .gitignore
+
+
+def test_reset_convive_com_o_arquivo(banco):
+    import api
+    _registrar()
+    assert gravacao.esperar()
+    api.reset(api.ResetReq(confirmar="RESET"))
+    assert [x["sinal_id"] for x in _linhas()] == [1]
+
+
+@pytest.mark.parametrize("onde", ["_marcar", "_entregar", "_vagas", "_parar", "_upsert"])
 def test_excecao_no_registro_nao_muda_o_ciclo(monkeypatch, onde):
     def quebra(*a, **k):
         raise RuntimeError("defeito")
     cfg = {"auto_max_posicoes": "0"} if onde == "_parar" else None
     off, _ = _rodar(monkeypatch, "0", [S("C00/USDT")], cfg=cfg)
-    monkeypatch.setattr(motivos.Registro, onde, quebra)
+    monkeypatch.setattr(motivos if onde == "_upsert" else motivos.Registro, onde, quebra)
     on, _ = _rodar(monkeypatch, "1", [S("C00/USDT")], cfg=cfg)
     assert off == on
 
@@ -251,33 +387,6 @@ def test_ciclo_que_quebra_no_meio_ainda_grava(monkeypatch, erro_em):
     assert m["C00/USDT"] == (("abriu", None) if erro_em == "C01/USDT" else sem)
 
 
-def test_escrita_lenta_nao_segura_o_ciclo(monkeypatch):
-    solta = threading.Event()
-    original = motivos.Registro._gravar
-
-    def lenta(self):
-        solta.wait(30)
-        original(self)
-    monkeypatch.setattr(motivos.Registro, "_gravar", lenta)
-    monkeypatch.setattr(motivos, "LIMITE_S", 0.2)
-    with bp.Ambiente(T0, cfg=dict(BASE, grava_motivos="1"), banca=10000.0) as amb:
-        amb.precos.mapa = {a: 100.0 for a in ATIVOS}
-        _semear([S("C00/USDT")])
-        try:
-            t = time.monotonic()
-            res = autotrader.auto_executar(None)
-            assert time.monotonic() - t < 5                   # a escrita segue presa
-            assert motivos._escritor.is_alive()
-            assert [a["ativo"] for a in res["abertos"]] == ["C00/USDT"]
-            primeira = motivos._escritor
-            _semear([S("C01/USDT")])
-            autotrader.auto_executar(None)                    # descarta, não enfileira
-            assert motivos._escritor is primeira
-        finally:
-            solta.set()
-        assert [(x["ativo"], x["motivo"]) for x in _linhas()] == [("C00/USDT", "abriu")]
-
-
 def test_listas_fechadas(monkeypatch):
     linhas = []
     for cfg in ({}, {"auto_max_posicoes": "0"}, {"risco_aberto_max": "0.001"}):
@@ -285,15 +394,6 @@ def test_listas_fechadas(monkeypatch):
     assert {x["alcance"] for x in linhas} == set(motivos.ALCANCES)
     assert {x["motivo"] for x in linhas} <= set(motivos.MOTIVOS)
     assert {x["parada"] for x in linhas} <= set(motivos.MOTIVOS) | {None, motivos.ERRO_NO_CICLO}
-
-
-def test_banco_antigo_ganha_a_tabela(banco):
-    with db.conectar() as c:
-        c.execute("DROP TABLE candidatos")
-        c.execute("DELETE FROM config WHERE chave='grava_motivos'")
-    db.init_db()
-    assert _linhas() == []
-    assert db.get_config()["grava_motivos"] == "0"
 
 
 @pytest.mark.parametrize("texto,motivo", [

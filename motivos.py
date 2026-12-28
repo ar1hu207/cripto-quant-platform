@@ -6,7 +6,7 @@ A causa: o motivo de um sinal não abrir só existia no resumo do último ciclo,
 processo. O `sinais.status` guarda que ele expirou, e não se faltou vaga, se o diário vetou ou
 se a margem acabou -- e isso não se reconstrói depois.
 
-Tabela `candidatos`: uma linha por (sinal, motivo, filtro). O mesmo motivo repetido nos ciclos
+Tabela `candidatos`, no arquivo próprio de `gravacao.py` (não no `trading.db`): uma linha por (sinal, motivo, filtro). O mesmo motivo repetido nos ciclos
 seguintes só soma `n` e anda `ultima_ms`. O que abriu também ganha linha (o denominador).
 
   motivo  o que parou o candidato NAQUELE ciclo (lista fechada `MOTIVOS`).
@@ -23,21 +23,19 @@ seguintes só soma `n` e anda `ultima_ms`. O que abriu também ganha linha (o de
           sinal ficou legível no banco, e a primeira e a última leitura com este motivo.
   vagas_* / posicoes / ordens  o estado das vagas na PRIMEIRA leitura com este motivo.
 
-Garantias: falha aqui vai para o log e o ciclo segue; a escrita é uma transação própria, depois
-de o ciclo decidir (inclusive quando ele quebra no meio), numa thread que o ciclo espera no máximo
-`LIMITE_S`; nenhuma chamada de rede. Enquanto a escrita anterior não terminar, o ciclo seguinte
-descarta a dele em vez de enfileirar.
+Garantias: falha aqui vai para o log e o ciclo segue; o ciclo não espera a escrita, só a põe na
+fila de `gravacao` (inclusive quando ele quebra no meio); o `trading.db` só é lido; nenhuma
+chamada de rede.
 
 Só vê o que o auto-trader lê (`sinais.status='novo'`): barrado por fluxo ou cascata já fica
 gravado em `sinais`, e com `auto_trade` desligado nenhum candidato é avaliado.
 """
-import sqlite3
-import threading
 import unicodedata
 
 import pandas as pd
 
 import db
+import gravacao
 from corretora import limpo, sp_para_ms
 from logbot import log
 
@@ -99,15 +97,13 @@ _RECUSAS = (
     ("conta em corretora", "caminho_do_papel"),
 )
 
-ESPERA_S = 0.2                  # banco travado: a escrita desiste
-LIMITE_S = 0.5                  # o máximo que o ciclo espera pela escrita (disco lento)
-_escritor = None                # a thread da última escrita
-
-
-def esperar(segundos=5.0):
-    """Espera a escrita em curso acabar. Para testes e ferramentas; o ciclo não usa."""
-    if _escritor is not None:
-        _escritor.join(segundos)
+TABELA = gravacao.Tabela(
+    "candidatos",
+    "sinal_id INTEGER, ativo TEXT, tf TEXT, tipo TEXT, direcao TEXT, motivo TEXT, alcance TEXT, "
+    "filtro TEXT, parada TEXT, detalhe TEXT, n INTEGER, fato_ms INTEGER, disponivel_ms INTEGER, "
+    "primeira_ms INTEGER, ultima_ms INTEGER, vagas_max INTEGER, vagas_livres INTEGER, "
+    "posicoes INTEGER, ordens INTEGER, posicao_id INTEGER, ordem_id INTEGER",
+    indices=(("sinal_id", "motivo"),))
 
 
 def de_excecao(e):
@@ -150,7 +146,6 @@ class Registro:
             log(f"[G2] motivo não gravado: {type(e).__name__}: {str(e)[:120]}", "error")
 
     def _vagas(self, cfg):
-        self.caminho = db.DB                # a escrita roda em outra thread: o banco é o de agora
         self.agora_ms = sp_para_ms(pd.Timestamp.now())
         self.vagas_max = int(float(cfg.get("auto_max_posicoes", 5)))
         with db.conectar() as con:
@@ -235,42 +230,27 @@ class Registro:
                         parada=ERRO_NO_CICLO)
 
     def gravar(self):
-        """Escreve numa thread e espera no máximo `LIMITE_S`: disco lento não segura o ciclo."""
+        """Entrega o ciclo à fila de `gravacao`; não espera a escrita."""
         if self.ligado and self.linhas:
-            self._seguro(self._despachar)
+            self._seguro(self._entregar)
 
-    def _despachar(self):
-        global _escritor
-        if _escritor is not None and _escritor.is_alive():
-            log("[G2] escrita anterior ainda em curso: motivos deste ciclo descartados", "error")
-            return
-        _escritor = threading.Thread(target=self._seguro, args=(self._gravar,),
-                                     name="g2-motivos", daemon=True)
-        _escritor.start()
-        _escritor.join(LIMITE_S)
+    def _entregar(self):
+        linhas, agora = list(self.linhas.values()), self.agora_ms
+        gravacao.enfileirar(TABELA, lambda con: _upsert(con, linhas, agora))
 
-    def _gravar(self):
-        linhas = list(self.linhas.values())
-        con = sqlite3.connect(self.caminho, timeout=ESPERA_S)
-        try:
-            # Sem fsync nem checkpoint nesta conexão, para a trava de escrita durar pouco: quem
-            # segue esperando por ela são as escritas do ciclo. O WAL não corrompe assim; numa
-            # queda de energia somem só as últimas linhas daqui.
-            con.execute("PRAGMA synchronous=NORMAL")
-            con.execute("PRAGMA wal_autocheckpoint=0")
-            with con:                       # uma transação por ciclo, só desta tabela
-                for x in linhas:
-                    x["agora"] = self.agora_ms
-                    if con.execute("UPDATE candidatos SET n=n+1, ultima_ms=:agora WHERE "
-                                   "sinal_id=:sinal_id AND motivo=:motivo AND filtro IS :filtro "
-                                   "AND alcance=:alcance AND parada IS :parada", x).rowcount:
-                        continue
-                    con.execute(
-                        "INSERT INTO candidatos(sinal_id,ativo,tf,tipo,direcao,motivo,alcance,"
-                        "filtro,parada,detalhe,n,fato_ms,disponivel_ms,primeira_ms,ultima_ms,"
-                        "vagas_max,vagas_livres,posicoes,ordens,posicao_id,ordem_id) VALUES("
-                        ":sinal_id,:ativo,:tf,:tipo,:direcao,:motivo,:alcance,:filtro,:parada,"
-                        ":detalhe,1,:fato_ms,:disponivel_ms,:agora,:agora,:vagas_max,"
-                        ":vagas_livres,:posicoes,:ordens,:posicao_id,:ordem_id)", x)
-        finally:
-            con.close()
+
+def _upsert(con, linhas, agora):
+    for x in linhas:
+        x["agora"] = agora
+        # `fato_ms` na busca: se o `trading.db` for trocado por um novo, os ids recomeçam, e o
+        # sinal 1 de hoje não pode somar na linha do sinal 1 de ontem.
+        if con.execute("UPDATE candidatos SET n=n+1, ultima_ms=:agora WHERE sinal_id=:sinal_id "
+                       "AND motivo=:motivo AND filtro IS :filtro AND alcance=:alcance "
+                       "AND parada IS :parada AND fato_ms IS :fato_ms", x).rowcount:
+            continue
+        con.execute(
+            "INSERT INTO candidatos(sinal_id,ativo,tf,tipo,direcao,motivo,alcance,filtro,parada,"
+            "detalhe,n,fato_ms,disponivel_ms,primeira_ms,ultima_ms,vagas_max,vagas_livres,"
+            "posicoes,ordens,posicao_id,ordem_id) VALUES(:sinal_id,:ativo,:tf,:tipo,:direcao,"
+            ":motivo,:alcance,:filtro,:parada,:detalhe,1,:fato_ms,:disponivel_ms,:agora,:agora,"
+            ":vagas_max,:vagas_livres,:posicoes,:ordens,:posicao_id,:ordem_id)", x)
