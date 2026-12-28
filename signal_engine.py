@@ -24,6 +24,7 @@ import db
 from logbot import log
 import mercado
 import alvos
+import barrados
 import dvol
 import execucao
 import exaustao
@@ -124,9 +125,12 @@ MOTIVO_FLUXO_ND = "fluxo n/d"
 def confirmado(s, ativo, cfg):
     """Portões de confirmação — DIFERENTES por estratégia.
     TENDÊNCIA: exige ADX alto + confluência + fluxo a favor.
-    REVERSÃO: exige mercado LATERAL (ADX baixo); é contrarian (não exige fluxo)."""
+    REVERSÃO: exige mercado LATERAL (ADX baixo); é contrarian (não exige fluxo).
+
+    [G3] `s["barrado_por"]` diz qual corte barrou (nota, adx, fatores); só a gravação lê."""
     min_conv = float(cfg.get("min_conviccao", 55))
     if s["conviccao"] < min_conv:
+        s["barrado_por"] = "nota"
         return False, f"convicção {s['conviccao']:.0f} < {min_conv:.0f}"
 
     if s.get("tipo") == "reversao":
@@ -134,8 +138,10 @@ def confirmado(s, ativo, cfg):
             return False, "reversão desativada (não validada no backtest)"
         adx_max = float(cfg.get("adx_max_rev", 22))
         if s.get("adx", 0) > adx_max:            # reversão só faz sentido em range
+            s["barrado_por"] = "adx"
             return False, f"mercado em tendência (ADX {s.get('adx', 0):.0f} > {adx_max:.0f}) — reversão arriscada"
         if s.get("n_fatores", 0) < 2:
+            s["barrado_por"] = "fatores"
             return False, "confluência fraca"
         return True, "confirmado (reversão)"
 
@@ -143,8 +149,10 @@ def confirmado(s, ativo, cfg):
     adx_min = float(cfg.get("adx_min", 25))
     min_fatores = int(float(cfg.get("min_fatores", 3)))
     if s.get("adx", 0) < adx_min:                # precisa de TENDÊNCIA
+        s["barrado_por"] = "adx"
         return False, f"sem tendência (ADX {s.get('adx', 0):.0f} < {adx_min:.0f})"
     if s.get("n_fatores", 0) < min_fatores:
+        s["barrado_por"] = "fatores"
         return False, f"só {s.get('n_fatores', 0)} confirmações (min {min_fatores})"
     if str(cfg.get("exigir_fluxo", "1")) in ("1", "true", "True"):
         bk = mercado.book(ativo)
@@ -823,6 +831,7 @@ def _varrer():
     except Exception as e:
         log(f"expirar_sinais falhou: {e}", "error")
     resultados, novos = [], 0
+    barr = barrados.Registro(cfg)               # [G3] só grava; desligado não faz nada
     for a in ativos:
         for tf in tfs:                                   # alargamento: varre cada timeframe
             ultimo_scan["total"] += 1
@@ -840,6 +849,7 @@ def _varrer():
                 ok, motivo_rej = confirmado(s, a, cfg)
                 if not ok:
                     s["rejeicao"] = motivo_rej
+                    barr.ver(s, motivo_rej)
                     if s.get("rejeitado_por") == "fluxo":
                         # [Q-4] a rejeição por fluxo é o único dado que valida o portão, e ela
                         # só existe agora: não há book/taker histórico pra reconstruir depois.
@@ -865,6 +875,9 @@ def _varrer():
                     if not _repetido(con, s, a, tf, "novo", ts):
                         _gravar(con, ts, s, a, tf, "novo", None)
                         novos += 1
+    # [G3] depois do laço: as anotações dos sinais gravados já encheram os caches que ele lê
+    barr.gravar(ts, str(pd.Timestamp.now()), _velas_cache, _agitacao, volume_relativo,
+                janela_min)
     novos += _varrer_exaustao(cfg, ativos, tfs, ts)
     try:
         marcar_desfechos()          # job leve do worker: nunca pode derrubar a varredura
