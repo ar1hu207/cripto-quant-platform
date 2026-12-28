@@ -133,18 +133,16 @@ def test_a_vencedora_nao_gasta_rede(banco, rede):
     assert cascata.verificar() == [] and rede == []
 
 
-def test_a_conta_que_opera_em_corretora_nunca_roda(banco, rede, monkeypatch):
-    db.set_config("sc_modo", "ativo")
-    _abrir()
-    monkeypatch.setenv("CORRETORA_HABILITADA", "1")
-    assert cascata.verificar() == [] and rede == []
-
-
-def test_o_post_config_recusa_na_conta_que_opera_em_corretora(banco, monkeypatch):
+def test_o_painel_da_conta_do_dinheiro_so_desliga_a_saida(banco, monkeypatch):
     from fastapi.testclient import TestClient
     cli = TestClient(api.app, client=("127.0.0.1", 5555))
     monkeypatch.setenv("CORRETORA_HABILITADA", "1")
-    assert cli.post("/config", json={"sc_modo": "ativo"}).status_code == 422
+    for m in ("ativo", "sombra"):
+        r = cli.post("/config", json={"sc_modo": m})
+        assert r.status_code == 422 and "deploy/r.sh config sc_modo=" in str(r.json())
+    api.config_local({"sc_modo": "ativo"})                           # no servidor, liga
+    assert db.get_config()["sc_modo"] == "ativo"
+    assert cli.post("/config", json={"sc_modo": "ativo"}).status_code == 200    # reenvio: não muda nada
     assert cli.post("/config", json={"sc_modo": "off"}).status_code == 200
     monkeypatch.delenv("CORRETORA_HABILITADA")
     assert cli.post("/config", json={"sc_modo": "ativo"}).status_code == 200

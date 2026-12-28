@@ -164,11 +164,17 @@ def _gravar(con, pos, m, lei):
 
 def verificar(cfg=None, agora=None):
     """Um passe sobre as posições abertas. Devolve a lista de eventos (pos_id, ação).
-    Nunca na conta que opera em corretora: lá a saída é ordem na Binance e estratégia nova não
-    entra sem a escada do RUNBOOK."""
+
+    [R-DX] Na conta que opera em corretora o `simulador.fechar` vira ordem a mercado de verdade
+    (`execucao.fechar`: fecha, e só depois cancela o stop de lá). Por isso ela só decide com a
+    marcação deste ciclo em dia: quando a leitura de preço falha, `execucao.atualizar` devolve sem
+    exceção e o `preco_atual` fica o de antes (de manhã, o da véspera), que comparado com velas
+    frescas inventaria um movimento e fecharia uma posição boa. Sem preço, quem protege é o stop."""
     cfg = db.get_config() if cfg is None else cfg
     m = modo(cfg)
-    if m == "off" or execucao.habilitada():
+    if m == "off":
+        return []
+    if execucao.real(cfg) and simulador.ultima_marcacao.get("falhas"):
         return []
     agora = time.time() if agora is None else agora
     with db.conectar() as con:
@@ -196,9 +202,13 @@ def verificar(cfg=None, agora=None):
                 continue
             estado["disparos"] += 1
             with db.conectar() as con:
-                if m == "sombra" and _ja_gravou(con, pos["id"]):
+                # Um registro por posição. Em `ativo` ele só se repetiria se o fechamento falhasse
+                # na corretora: aí se tenta fechar de novo, sem contar outro disparo.
+                ja = _ja_gravou(con, pos["id"])
+                if ja and m == "sombra":
                     continue
-                _gravar(con, pos, m, lei)
+                if not ja:
+                    _gravar(con, pos, m, lei)
             log(f"[SC-1] {pos['ativo']} #{pos['id']} {pos['direcao']}: {lei['motivo']} "
                 f"({'FECHANDO' if m == 'ativo' else 'sombra'})")
             if m == "ativo":

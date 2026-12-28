@@ -875,20 +875,18 @@ def _varrer():
 
 def _varrer_exaustao(cfg, ativos, tfs, ts):
     """[DX-1] O decisor de exaustão, depois da tendência e com os mesmos gráficos. Só com
-    `dx_ativo` ligado, e nunca na conta que opera em corretora: ali estratégia nova não entra sem
-    passar pela escada do RUNBOOK. Cada moeda tem o seu try: uma falha (rede, diário) custa só
+    `dx_ativo` ligado; na conta que opera em corretora a chave só liga no servidor
+    (`api._troca_motor`). Cada moeda tem o seu try: uma falha (rede, diário) custa só
     aquela moeda, como no laço de cima. O gatilho barrado por cascata é GRAVADO com status
     `barrado_liq`, que o auto-trader não lê: é o registro de quantas vezes a antimanipulação agiu,
     e o desfecho de 24 h dele diz se ela acertou."""
     if not _verdade(cfg.get("dx_ativo")):
         # [SC-1] A saída por cascata também lê o coletor: com ela ligada ele fica de pé mesmo
-        # sem o decisor (na corretora nenhum dos dois roda, e o coletor não sobe).
-        if str(cfg.get("sc_modo", "off")) in ("sombra", "ativo") and not execucao.habilitada():
+        # sem o decisor.
+        if str(cfg.get("sc_modo", "off")) in ("sombra", "ativo"):
             liquidacoes.iniciar(ativos)
         else:
             liquidacoes.parar()
-        return 0
-    if execucao.habilitada():
         return 0
     liquidacoes.iniciar(ativos)
     exaustao.pre_carregar(ativos, tfs)

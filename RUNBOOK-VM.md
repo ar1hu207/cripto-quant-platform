@@ -88,6 +88,21 @@ HTTP. Afrouxar é `sudo -u cripto-r bash /opt/cripto-r/app/deploy/r.sh config ch
 imprime os limites como ficaram. O teto de perda total é sticky e só solta subindo o teto,
 também por aqui.
 
+**O motor da R (`dx_ativo`, `dx_exclusivo`, `sc_modo`).** Até 28/12/2026 o decisor de exaustão e a
+saída por cascata não rodavam nesta conta em hipótese nenhuma. O dono mandou a R usar o motor da
+A, e a trava virou a dos limites: ligar é só no servidor, pelo painel só desliga (e soltar o
+`dx_exclusivo`, que devolve o rompimento, também é só no servidor). Sem posição nem ordem aberta,
+com `auto_trade=0`:
+
+```bash
+sudo -u cripto-r bash /opt/cripto-r/app/deploy/r.sh config dx_ativo=1 dx_exclusivo=1 sc_modo=ativo auto_nota_modo=off
+# volta ao motor de rompimento de antes:
+sudo -u cripto-r bash /opt/cripto-r/app/deploy/r.sh config dx_ativo=0 dx_exclusivo=0 sc_modo=off auto_nota_modo=ordenar
+```
+
+O tamanho, os tetos, a noite e o 0x0 automático não fazem parte da troca: são limites desta conta.
+O coletor de liquidações precisa de até 15 min de mensagens; antes disso o decisor lê "n/d".
+
 **Pânico sem painel:** `sudo cripto-panico-r`. Tenta o serviço; se ele não confirmar, PARA a
 unit e fecha direto na corretora. A unit fica parada no fim: religar é ato seu. A cópia de root
 sai do checkout de root, e de novo a cada deploy em que `deploy/panico.sh` mudar (leia o diff):
