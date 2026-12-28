@@ -203,15 +203,31 @@ def test_soma_por_bloco_e_diz_nao_sei_quando_o_coletor_esta_fora(banco, monkeypa
     liquidacoes.registrar("ETHUSDT", "long", 5000.0, agora - 60_000)        # fora da lista
     liquidacoes.registrar("BTCUSDT", "short", 300.0, agora - 60_000)
     assert liquidacoes.soma("BTC/USDT", agora - 600_000) == {"long": 1000.0, "short": 300.0}
-    liquidacoes.gravar(agora)
+    liquidacoes.gravar()
     liquidacoes.registrar("BTCUSDT", "long", 500.0, agora - 60_000)         # mesmo bloco, soma
-    liquidacoes.gravar(agora)
+    liquidacoes.gravar()
     assert liquidacoes.soma("BTC/USDT", agora - 600_000) == {"long": 1500.0, "short": 300.0}
-    # retenção: bloco de 15 dias atrás sai na próxima gravação
-    liquidacoes.registrar("BTCUSDT", "long", 7.0, agora - 15 * 86_400_000)
-    liquidacoes.gravar(agora)
+
+
+def test_bloco_antigo_fica_no_banco_e_nao_entra_na_janela(banco, monkeypatch):
+    """A Binance não serve histórico de liquidação: bloco apagado não volta. A gravação (com lote e
+    vazia, as duas passavam pela poda de 14 dias) mantém o antigo, e a leitura do decisor segue
+    vendo só a janela pedida."""
+    monkeypatch.setattr(liquidacoes, "_acum", {})
+    monkeypatch.setattr(liquidacoes, "_simbolos", {"BTCUSDT"})
+    monkeypatch.setattr(liquidacoes, "_estado",
+                        dict(liquidacoes._estado, ligado=True, ultima_msg=time.time()))
+    agora = int(time.time() * 1000)
+    for dias in (15, 400):
+        liquidacoes.registrar("BTCUSDT", "long", float(dias), agora - dias * 86_400_000)
+    assert liquidacoes.gravar() == 2
+    liquidacoes.registrar("BTCUSDT", "long", 1000.0, agora - 60_000)
+    assert liquidacoes.gravar() == 1
+    assert liquidacoes.gravar() == 0
     with db.conectar() as c:
-        assert c.execute("SELECT COUNT(*) FROM liquidacoes WHERE usd=7").fetchone()[0] == 0
+        usd = [r["usd"] for r in c.execute("SELECT usd FROM liquidacoes ORDER BY bloco_ms")]
+    assert usd == [400.0, 15.0, 1000.0]
+    assert liquidacoes.soma("BTC/USDT", agora - 600_000) == {"long": 1000.0, "short": 0.0}
 
 
 # ------------------------------------------------------------------ a varredura

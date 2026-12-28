@@ -196,7 +196,7 @@ CREATE TABLE IF NOT EXISTS fills(
 -- [DX-1] Liquidacoes da Binance USDS-M, coletadas ao vivo (`liquidacoes.py`): a Binance nao
 -- serve historico delas. Blocos de 5 min por simbolo e lado da POSICAO liquidada ('long' =
 -- ordem forcada de venda). Subestima o volume (a Binance manda no maximo 1 evento por simbolo
--- por segundo): e medidor de intensidade. Retencao de 14 dias, podada pelo proprio coletor.
+-- por segundo): e medidor de intensidade. Sem poda: o que sair daqui nao se recupera.
 CREATE TABLE IF NOT EXISTS liquidacoes(
   bloco_ms INTEGER, simbolo TEXT, lado TEXT, usd REAL, n INTEGER,
   PRIMARY KEY(bloco_ms, simbolo, lado));
