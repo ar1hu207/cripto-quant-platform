@@ -14,7 +14,8 @@ mesmo período, e essa razão é o que ele lê.
 
 Grava em `liquidacoes` blocos de 5 minutos por símbolo e por lado da POSIÇÃO liquidada ('long' =
 ordem forçada de venda). Só os símbolos da lista de ativos da conta, para não encher o disco
-(a cota do contêiner é dividida com a pesquisa, ver RUNBOOK). Retenção de 14 dias.
+(a cota do contêiner é dividida com a pesquisa, ver RUNBOOK). Nada é apagado: a Binance não serve
+esse histórico, então bloco podado não volta.
 
 Nunca fica no caminho do dinheiro: roda em thread própria, só sobe com `dx_ativo` ligado, e
 quando falha (sem a biblioteca, sem rede) o decisor lê "sem dado" e segue só com o open interest.
@@ -31,7 +32,6 @@ from logbot import log
 # dl380 em 11/12/2026, 90 s com 0 mensagens em `/ws` (nem `btcusdt@aggTrade`) e 38 em `/market/ws`.
 URL = "wss://fstream.binance.com/market/ws/!forceOrder@arr"
 BLOCO_MS = 5 * 60 * 1000
-RETENCAO_DIAS = 14
 GRAVA_S = 60                     # de quanto em quanto tempo o acumulado vai para o banco
 SEM_DADO_S = 15 * 60             # sem mensagem há mais que isso = coletor fora do ar
 
@@ -83,9 +83,8 @@ def registrar(sim, lado, usd, t_ms):
         a[1] += 1
 
 
-def gravar(agora_ms=None):
-    """Descarrega o acumulado no banco (soma ao que já houver no bloco) e poda o antigo."""
-    agora_ms = time.time() * 1000 if agora_ms is None else agora_ms
+def gravar():
+    """Descarrega o acumulado no banco (soma ao que já houver no bloco). Não apaga nada."""
     with _lock:
         lote = [(k[0], k[1], k[2], v[0], v[1]) for k, v in _acum.items()]
         _acum.clear()
@@ -95,8 +94,6 @@ def gravar(agora_ms=None):
                 "INSERT INTO liquidacoes(bloco_ms,simbolo,lado,usd,n) VALUES(?,?,?,?,?) "
                 "ON CONFLICT(bloco_ms,simbolo,lado) DO UPDATE SET usd=usd+excluded.usd, n=n+excluded.n",
                 lote)
-        con.execute("DELETE FROM liquidacoes WHERE bloco_ms < ?",
-                    (int(agora_ms - RETENCAO_DIAS * 86400 * 1000),))
     return len(lote)
 
 
