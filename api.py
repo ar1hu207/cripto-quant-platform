@@ -661,6 +661,7 @@ CONFIG_CATALOGO = {
     "dx_ativo":             ("bool",),
     "dx_exclusivo":         ("bool",),
     "grava_motivos":        ("bool",),
+    "grava_barrados":       ("bool",),
     # [SC-1] saída por cascata contra (cascata.py): fecha a perdedora antes do stop
     "sc_modo":              ("enum", cascata.MODOS),
     # [LIVE-2] conta em corretora (execucao.py). `corretora` é a chave que troca papel por
@@ -720,6 +721,9 @@ CONFIG_CATALOGO = {
 # Formato: texto por chave, servido pelo `GET /catalogo`. Chave sem racional aqui é chave sem
 # decisão registrada — e o `None` no catálogo diz isso em vez de inventar uma justificativa.
 CONFIG_RACIONAL = {
+    "grava_barrados": (
+        "Nasce DESLIGADA. Ligada, a varredura grava o candidato barrado por nota, ADX ou número "
+        "de fatores (tabela `sinais_barrados`, fora do `trading.db`). Não muda decisão nenhuma."),
     "grava_motivos": (
         "Nasce DESLIGADA. Ligada, o auto-trader grava por que cada sinal não abriu (tabela "
         "`candidatos`). Não muda entrada, saída, tamanho nem risco."),
