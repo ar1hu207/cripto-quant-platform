@@ -15,6 +15,7 @@ import urllib.request
 import ccxt
 
 import db
+import precos_ordem
 
 # [memoria] Os DOIS clientes ccxt do processo inteiro. `simulador` e `signal_engine` apontam para
 # estes em vez de instanciar os seus: cada `ccxt.binance` carrega a tabela de mercados inteira da
@@ -66,7 +67,11 @@ def _buscar_tickers(faltam):
     if not conhecidos:
         return {}
     try:
-        return ex_spot.fetch_tickers(conhecidos) or {}
+        lote = ex_spot.fetch_tickers(conhecidos) or {}
+        for a, t in lote.items():                              # [G4] copia em memoria
+            if isinstance(t, dict):                            # par ruim não leva o lote junto
+                precos_ordem.viu(a, t.get("last"), t.get("bid"), t.get("ask"))
+        return lote
     except Exception:
         return {}                              # falhou: quem chama vê o ativo AUSENTE, nunca um zero
 
@@ -160,6 +165,7 @@ def sentimento():
 def funding(ativo):
     try:
         fr = ex_fut.fetch_funding_rate(ativo)
+        precos_ordem.viu_marks({ativo: fr.get("markPrice")})   # [G4] o mark vem na mesma resposta
         return round(fr["fundingRate"] * 100, 4)   # em %
     except Exception:
         return None
@@ -186,6 +192,7 @@ def funding_ranking(thr_anual=15.0):
     ativos = [a.strip() for a in db.get_config()["ativos"].split(",") if a.strip()]
     try:
         todos = ex_fut.fetch_funding_rates(ativos)         # 1 request pra todos
+        precos_ordem.viu_marks({a: (i or {}).get("markPrice") for a, i in todos.items()})   # [G4]
     except Exception:
         todos = {}
     out = []
@@ -247,6 +254,7 @@ def book(ativo, prof=0.01):
     if not bids or not asks:
         return None
     mid = (bids[0][0] + asks[0][0]) / 2
+    precos_ordem.viu(ativo, trades[-1].get("price") if trades else None, bids[0][0], asks[0][0])  # [G4]
     bid_val = sum(p * q for p, q in bids if p >= mid * (1 - prof))   # $ de compra perto do preço
     ask_val = sum(p * q for p, q in asks if p <= mid * (1 + prof))   # $ de venda perto do preço
     tot = (bid_val + ask_val) or 1

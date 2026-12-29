@@ -16,6 +16,7 @@ import db
 import alertas
 import push                         # [PUSH-1] notificacao nativa no celular (no-op sem chave)
 import alvos                        # [TP-1] take profit por estrutura (suporte/resistência + Fibo)
+import precos_ordem                 # [G4] so gravacao
 import mercado                      # [F-11] `mercado.precos`: 1 request por LISTA de ativos
 from logbot import log
 
@@ -97,7 +98,9 @@ def _funding_custo(ativo, aberto_em, fechado_em, direcao, nocional):
 
 
 def preco_ao_vivo(ativo):
-    return float(ex.fetch_ticker(ativo)["last"])
+    t = ex.fetch_ticker(ativo)
+    precos_ordem.viu(ativo, t["last"], t.get("bid"), t.get("ask"))     # [G4] copia em memoria
+    return float(t["last"])
 
 
 # [F-11] Guardado no import para que `_precos_em_lote` saiba se ainda é ele que manda no preço.
@@ -502,6 +505,7 @@ def colocar_ordem(sinal_id, valor_reais, alavancagem, exige_auto=False):
     exp_max = _cfg_float(cfg, "exposicao_max", 0.5)
     agora = pd.Timestamp.now()
     r_novo = _risco_posicao(valor_reais, alavancagem, limite, stop)   # sobre o preco do FILL
+    fotografia = precos_ordem.foto(cfg, sig["ativo"])                 # [G4] fora do lock
     with _abrir_lock:
         with db.conectar() as con:
             _checar_tetos(con, g, valor_reais, r_novo, exp_max, exige_auto)
@@ -509,11 +513,12 @@ def colocar_ordem(sinal_id, valor_reais, alavancagem, exige_auto=False):
                            "WHERE id=? AND status='novo'", (sinal_id,)).rowcount != 1:
                 raise ValueError("sinal ja confirmado, pulado ou expirado")
             con.execute("INSERT INTO ordens(sinal_id,ativo,direcao,preco_ref,preco_limite,"
-                        "valor_reais,alavancagem,stop,conviccao,criada_em,expira_em,status) "
-                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,'pendente')",
+                        "valor_reais,alavancagem,stop,conviccao,criada_em,expira_em,status,"
+                        f"{precos_ordem.COLUNAS}) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,'pendente',?,?,?,?,?,?)",
                         (sig["id"], sig["ativo"], sig["direcao"], preco, limite, valor_reais,
                          alavancagem, stop, sig["conviccao"], str(agora),
-                         str(agora + pd.Timedelta(seconds=ttl))))
+                         str(agora + pd.Timedelta(seconds=ttl)), *fotografia))
             oid = con.execute("SELECT last_insert_rowid()").fetchone()[0]
     log("ORDEM #%s %s %s limite %s (ref %s) | R$%s %sx - expira em %.0fs"
         % (oid, sig["direcao"], sig["ativo"], limite, preco, valor_reais, alavancagem, ttl))
