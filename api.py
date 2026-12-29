@@ -30,6 +30,7 @@ from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import acoes
 import alvos
 import db
 import simulador
@@ -39,6 +40,7 @@ import dca
 import autotrader
 import cascata
 import execucao
+import gravacao
 import logbot
 import push
 import tendencia
@@ -661,6 +663,7 @@ CONFIG_CATALOGO = {
     "dx_ativo":             ("bool",),
     "dx_exclusivo":         ("bool",),
     "grava_motivos":        ("bool",),
+    "grava_acoes":          ("bool",),
     # [SC-1] saída por cascata contra (cascata.py): fecha a perdedora antes do stop
     "sc_modo":              ("enum", cascata.MODOS),
     # [LIVE-2] conta em corretora (execucao.py). `corretora` é a chave que troca papel por
@@ -720,6 +723,10 @@ CONFIG_CATALOGO = {
 # Formato: texto por chave, servido pelo `GET /catalogo`. Chave sem racional aqui é chave sem
 # decisão registrada — e o `None` no catálogo diz isso em vez de inventar uma justificativa.
 CONFIG_RACIONAL = {
+    "grava_acoes": (
+        "Nasce DESLIGADA. Ligada, cada ação manual (abrir, pular, fechar, 0x0, pânico, reset, "
+        "ligar e desligar o auto) é gravada com hora, preço e motivo (tabela `acoes_manuais`). "
+        "O motivo é opcional. Não muda entrada, saída, tamanho nem risco."),
     "grava_motivos": (
         "Nasce DESLIGADA. Ligada, o auto-trader grava por que cada sinal não abriu (tabela "
         "`candidatos`). Não muda entrada, saída, tamanho nem risco."),
@@ -1449,7 +1456,8 @@ def status():
 
 
 @app.post("/reset")
-def reset(req: ResetReq):
+@acoes.manual("reset")
+def reset(req: ResetReq, motivo: str = ""):
     """Devolve a simulação ao estado inicial. CONTRATO COMPLETO do que o reset toca:
 
     APAGA     sinais, posições, trades e a curva de equity.
@@ -2215,7 +2223,8 @@ def mercado_leitura():
 
 # ---------- ações ----------
 @app.post("/confirmar")
-def confirmar(req: ConfirmarReq):
+@acoes.manual("abrir")
+def confirmar(req: ConfirmarReq, motivo: str = ""):
     g = simulador.guarda_risco()
     if g["trava_dia"]:
         return {"ok": False, "erro": f"🛑 Trava diária ativa — perda do dia R${g['pnl_dia']:.2f} "
@@ -2266,7 +2275,8 @@ def confirmar(req: ConfirmarReq):
 
 
 @app.post("/panico")
-def panico(pular_pendentes: bool = False):
+@acoes.manual("panico")
+def panico(pular_pendentes: bool = False, motivo: str = ""):
     """Kill-switch: DESLIGA o auto-trader e fecha TODAS as posições abertas no preço ao vivo.
 
     Desligar vem PRIMEIRO de propósito: se fechar alguma posição falhar no meio, o bot já
@@ -2343,7 +2353,8 @@ def _cancelar_ordens(motivo, con=None):
 
 
 @app.post("/pular")
-def pular(req: IdReq):
+@acoes.manual("pular")
+def pular(req: IdReq, motivo: str = ""):
     # Só sinal na fila: sem `status='novo'` o pular reescrevia um sinal já confirmado (que virou
     # posição) para 'pulado', e o histórico passava a dizer que a posição veio de um sinal pulado.
     with db.conectar() as c:
@@ -2355,7 +2366,8 @@ def pular(req: IdReq):
 
 
 @app.post("/fechar")
-def fechar(req: IdReq):
+@acoes.manual("fechar")
+def fechar(req: IdReq, motivo: str = ""):
     try:                                     # mesmo contrato do /confirmar: recusa do dominio nao e 500
         pnl = simulador.fechar(req.id, "manual")
     except ValueError as e:
@@ -2364,7 +2376,8 @@ def fechar(req: IdReq):
 
 
 @app.post("/stop-entrada")
-def stop_entrada(req: IdReq):
+@acoes.manual("stop_entrada")
+def stop_entrada(req: IdReq, motivo: str = ""):
     """[TP-5] Leva o stop da posição para o preço de entrada. Só aperta, então a senha do painel
     basta também na conta R (CLAUDE.md §2). `mudou=false`: já estava na entrada ou além dela."""
     try:
@@ -2381,7 +2394,8 @@ def scan_now():
 
 
 @app.post("/config")
-def set_config(body: dict):
+@acoes.manual("config")
+def set_config(body: dict, motivo: str = ""):
     """Grava configuração VALIDADA. Chave fora do catálogo, tipo errado ou valor fora de
     faixa -> 422 dizendo o que foi recusado, em vez de gravar lixo que só explode depois,
     longe daqui, dentro de guarda_risco()."""
@@ -2392,7 +2406,15 @@ def config_local(body):
     """O `POST /config` para quem está NO SERVIDOR (`python -m execucao config chave=valor`).
     Mesmo catálogo e mesmas regras da troca de modo; a única diferença é poder afrouxar os
     limites do dinheiro real e ligar o envio de verdade, que pela senha do painel não dá."""
-    return _gravar_config(body, "linha de comando", local=True)
+    inicio = time.time()
+    r = _gravar_config(body, "linha de comando", local=True)
+    try:                            # [G6] o processo sai em seguida: espera a fila um instante
+        if acoes.registrar("config", {"body": body}, inicio, r, None, origem="servidor"):
+            gravacao.esperar(2.0)
+    except Exception as e:
+        log(f"[G6] ação manual não gravada (config local): {type(e).__name__}: {str(e)[:120]}",
+            "error")
+    return r
 
 
 def _gravar_config(body, origem, local):
@@ -2555,7 +2577,8 @@ AUTO_PERMITIDAS = {"auto_trade", "auto_conviccao_min", "auto_max_posicoes", "aut
 
 
 @app.post("/auto")
-def set_auto(body: dict):
+@acoes.manual("auto")
+def set_auto(body: dict, motivo: str = ""):
     """Liga/desliga e ajusta o auto-trader (experimento). Whitelist de chaves E validação
     de valores: a whitelist sozinha deixava passar auto_max_posicoes="banana"."""
     aceitos = _validar_lote(body, AUTO_PERMITIDAS)

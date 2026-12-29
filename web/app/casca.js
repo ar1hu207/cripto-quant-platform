@@ -91,9 +91,10 @@
       '<div><span>Posições abertas</span><span>' + n + ' → <b>0</b></span></div>' +
       (no ? '<div><span>Ordens post-only descansando</span><span>' + no + ' → <b>0</b> (canceladas)</span></div>' : '') + '</div>' +
       '<p class="mute">Religar o Apollo depois exige ação explícita no módulo Apollo.</p>';
-    if (!(await dialogo({ titulo: 'Pânico', corpo: corpo, ok: 'Confirmar pânico', perigo: true }))) return;
+    var m = A.motivo.campo('panico');
+    if (!(await dialogo({ titulo: 'Pânico', corpo: corpo + m.html, ok: 'Confirmar pânico', perigo: true, aoAbrir: m.liga }))) return;
     try {
-      var r = await A.api('/panico', {});
+      var r = await A.api(m.rota('/panico'), {});
       A.toast('Pânico: ' + r.fechadas + (r.fechadas === 1 ? ' posição fechada' : ' posições fechadas') + (r.ordens_canceladas ? ' · ' + r.ordens_canceladas + (r.ordens_canceladas === 1 ? ' ordem cancelada' : ' ordens canceladas') : '') + A.panicoVarridas(r) + ' · P&L ' + F.money(r.pnl) + ' · auto desligado', 'neg');
       A.carregar();
       /* O backend não para na posição que falha ao fechar, e a resposta agora diz QUAIS ficaram.
@@ -124,10 +125,10 @@
       var corpo = '<p>Apaga <b>sinais, posições, trades e a curva de equity</b> da ' + A.NOME_CONTA + ', devolve a banca ao valor inicial e solta a trava do dia. Irreversível, sem backup.</p>' +
         '<p>Preserva a configuração. Os planos de DCA só são apagados se você marcar abaixo.</p>' +
         '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="dlg-dca"> apagar também os planos de DCA e o acumulado</label>';
-      var incluirDca = false;
-      var ok = await dialogo({ titulo: 'Resetar simulação', corpo: corpo, ok: 'Resetar', perigo: true, digitar: 'RESET', antes: function (box) { incluirDca = !!box.querySelector('#dlg-dca').checked; } });
+      var incluirDca = false, m = A.motivo.campo('reset');
+      var ok = await dialogo({ titulo: 'Resetar simulação', corpo: corpo + m.html, aoAbrir: m.liga, ok: 'Resetar', perigo: true, digitar: 'RESET', antes: function (box) { incluirDca = !!box.querySelector('#dlg-dca').checked; } });
       if (!ok) return;
-      try { var r = await A.api('/reset', { confirmar: 'RESET', incluir_dca: incluirDca }); A.toast('Simulação resetada' + (r.dca_apagado ? ' (DCA incluído)' : ' (DCA preservado)')); A.carregar(); }
+      try { var r = await A.api(m.rota('/reset'), { confirmar: 'RESET', incluir_dca: incluirDca }); A.toast('Simulação resetada' + (r.dca_apagado ? ' (DCA incluído)' : ' (DCA preservado)')); A.carregar(); }
       catch (err) { A.toast('Reset recusado: ' + A.erroTxt(err), 'neg'); }
     }
   });
@@ -147,7 +148,8 @@
       '<label class="fld">Alavancagem<input class="inp" id="tk-lev" type="number" min="1" max="125" step="1" value="' + lev0 + '"></label>' +
       '<label class="fld">Risco % banca<input class="inp" id="tk-risco" type="number" min="0.1" max="20" step="0.1" value="' + (+risco0.toFixed(2)) + '"></label></div>' +
       '<div class="prev" id="tk-prev"></div>';
-    var valorFinal = 0, levFinal = 0;
+    var valorFinal = 0, levFinal = 0, m = A.motivo.campo('abrir');
+    corpo += m.html;
     function previa(box) {
       var v = +box.querySelector('#tk-valor').value || 0, l = +box.querySelector('#tk-lev').value || 1;
       var P = A.ticket.previa(s, v, l, +box.querySelector('#tk-risco').value), c = P.c;
@@ -169,7 +171,7 @@
       aoAbrir: function (box) {
         var c = calc(s, lev0, risco0); box.querySelector('#tk-valor').value = c.valor;
         ['tk-valor', 'tk-lev', 'tk-risco'].forEach(function (id) { box.querySelector('#' + id).addEventListener('input', function () { previa(box); }); });
-        previa(box); setTimeout(function () { var v = box.querySelector('#tk-valor'); v.focus(); v.select(); }, 40);
+        m.liga(box); previa(box); setTimeout(function () { var v = box.querySelector('#tk-valor'); v.focus(); v.select(); }, 40);
       },
       antes: function (box) {
         valorFinal = +box.querySelector('#tk-valor').value; levFinal = +box.querySelector('#tk-lev').value;
@@ -181,7 +183,7 @@
     if (!ok || busy) return null;
     busy = true;
     try {
-      var r = await A.api('/confirmar', { sinal_id: s.id, valor_reais: valorFinal, alavancagem: levFinal });
+      var r = await A.api(m.rota('/confirmar'), { sinal_id: s.id, valor_reais: valorFinal, alavancagem: levFinal });
       if (r && r.ok === false) { A.toast(r.erro, 'neg'); return r; }
       A.toast(r.tipo === 'ordem' ? 'Ordem post-only colocada: ' + F.par(s.ativo) + ' ' + A.esc(s.direcao) + ' · ' + F.moeda() + ' ' + valorFinal + ' @ ' + levFinal + 'x' : s.direcao + ' ' + F.par(s.ativo) + ' aberto · ' + F.moeda() + ' ' + valorFinal + ' @ ' + levFinal + 'x');
       A.carregar(); return r;
@@ -195,13 +197,15 @@
     catch (err) { A.toast('Erro: ' + A.erroTxt(err), 'neg'); }
   }
   async function fecharPosicao(p) {
-    var ok = await dialogo({ titulo: 'Fechar ' + F.par(p.ativo), corpo: '<p>Fecha a posição ' + A.esc(p.direcao) + ' ' + A.esc(p.alavancagem) + 'x a mercado. P&L agora: <b class="' + F.cls(p.pnl) + '">' + F.money(p.pnl) + '</b> (marcado no último ciclo).</p>', ok: 'Fechar a mercado', perigo: true });
+    var m = A.motivo.campo('fechar');
+    var ok = await dialogo({ titulo: 'Fechar ' + F.par(p.ativo), corpo: '<p>Fecha a posição ' + A.esc(p.direcao) + ' ' + A.esc(p.alavancagem) + 'x a mercado. P&L agora: <b class="' + F.cls(p.pnl) + '">' + F.money(p.pnl) + '</b> (marcado no último ciclo).</p>' + m.html, ok: 'Fechar a mercado', perigo: true, aoAbrir: m.liga });
     if (!ok) return;
-    try { var r = await A.api('/fechar', { id: p.id }); if (r.ok === false) { A.toast(r.erro, 'neg'); return; } A.toast(r.pnl == null ? 'Posição já estava fechada' : 'Posição fechada · P&L ' + F.money(r.pnl)); A.carregar(); }
+    try { var r = await A.api(m.rota('/fechar'), { id: p.id }); if (r.ok === false) { A.toast(r.erro, 'neg'); return; } A.toast(r.pnl == null ? 'Posição já estava fechada' : 'Posição fechada · P&L ' + F.money(r.pnl)); A.carregar(); }
     catch (err) { A.toast('Erro: ' + A.erroTxt(err), 'neg'); }
   }
   async function stopNaEntrada(p) {
-    if (await dialogo({ titulo: 'Stop na entrada · ' + F.par(p.ativo), corpo: A.stop0.corpo(p), ok: 'Levar o stop para a entrada' })) await A.stop0.gravar(p);
+    var m = A.motivo.campo('stop_entrada');
+    if (await dialogo({ titulo: 'Stop na entrada · ' + F.par(p.ativo), corpo: A.stop0.corpo(p) + m.html, ok: 'Levar o stop para a entrada', aoAbrir: m.liga })) await A.stop0.gravar(p, m);
   }
   /* Detalhe da posição: a tela #pos do celular, numa janela. O conteúdo é o mesmo (A.posicao, app/comum.js) e se
      redesenha a cada retrato do backend enquanto a janela está aberta; se a posição fecha nesse meio tempo, a

@@ -299,6 +299,38 @@
     gravar: function (liga) { return A.api('/config', { tendencia_filtro: liga ? 'd1' : 'off' }); }
   };
 
+  /* ================= [G6] motivo da ação manual ================= */
+  /* Opcional, ao lado da confirmação que já existe: nenhum clique a mais. Só aparece com `grava_acoes`
+     ligado nesta conta (servidor antigo não manda a chave). Vai na query (`?motivo=`), que o backend
+     antigo ignora. Os códigos são os de `acoes.MOTIVOS` (um teste compara). */
+  A.motivo = {
+    nomes: {
+      realizar_lucro: 'Garantir o lucro', cortar_perda: 'Cortar a perda', proteger: 'Proteger o que já andou',
+      mercado_virou: 'O mercado virou', concordo_sinal: 'Concordo com o sinal', discordo_sinal: 'Não concordo com o sinal',
+      reduzir_risco: 'Reduzir o risco', liberar_vaga: 'Liberar vaga ou margem', parar: 'Vou parar por agora',
+      ajuste_teste: 'Ajuste ou teste', outro: 'Outro'
+    },
+    por: {
+      abrir: ['concordo_sinal', 'mercado_virou', 'ajuste_teste', 'outro'],
+      fechar: ['realizar_lucro', 'cortar_perda', 'proteger', 'mercado_virou', 'reduzir_risco', 'liberar_vaga', 'parar', 'ajuste_teste', 'outro'],
+      stop_entrada: ['proteger', 'mercado_virou', 'parar', 'ajuste_teste', 'outro'],
+      panico: ['mercado_virou', 'reduzir_risco', 'parar', 'ajuste_teste', 'outro'],
+      reset: ['ajuste_teste', 'outro'],
+      ligar_auto: ['mercado_virou', 'ajuste_teste', 'outro']
+    },
+    /* um campo por diálogo. `liga` guarda a escolha, porque o diálogo esvazia a caixa antes de responder;
+       `rota` devolve o caminho sem nada quando ninguém escolheu */
+    campo: function (acao) {
+      var v = '', on = String(((A.estado || {}).config || {}).grava_acoes) === '1';
+      return {
+        html: on ? '<label class="fld">Motivo (opcional)<select class="inp" data-motivo><option value="">sem motivo</option>' +
+          A.motivo.por[acao].map(function (k) { return '<option value="' + k + '">' + A.motivo.nomes[k] + '</option>'; }).join('') + '</select></label>' : '',
+        liga: function (box) { var s = box.querySelector('[data-motivo]'); if (s) s.addEventListener('change', function () { v = s.value; }); },
+        rota: function (caminho) { return v ? caminho + '?motivo=' + encodeURIComponent(v) : caminho; }
+      };
+    }
+  };
+
   /* ================= [TP-5] stop no 0x0, a mão ================= */
   /* O dono leva o stop de UMA posição para a entrada, sem esperar o TP1. Só aperta: o backend recusa se
      o preço não está no lucro, e não mexe se o stop já passou da entrada. A regra, o texto e a gravação
@@ -334,9 +366,9 @@
         (A.modo() === 'binance' ? nota('<b class="neg">Conta real:</b> o bot troca a ordem de stop na Binance.') : '');
     },
     /* true = o stop está na entrada. Recusa e erro viram aviso na tela e devolvem false */
-    gravar: async function (p) {
+    gravar: async function (p, m) {
       try {
-        var r = await A.api('/stop-entrada', { id: p.id });
+        var rota = '/stop-entrada', r = await A.api(m ? m.rota(rota) : rota, { id: p.id });
         if (r.ok === false) { A.toast(r.erro, 'neg'); return false; }
         A.toast(F.par(p.ativo) + (r.mudou ? ': stop no 0x0, em ' : ': o stop já estava em ') + F.px(r.stop)); A.carregar(); return true;
       } catch (err) { A.toast(err.status === 404 ? 'O servidor desta conta ainda não tem o stop no 0x0: falta atualizar' : 'Erro: ' + A.erroTxt(err), 'neg'); return false; }

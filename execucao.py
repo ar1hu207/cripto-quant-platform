@@ -2150,19 +2150,48 @@ def _cli(argv):
         # panico.sh; quem a religasse religava o bot ligado).
         db.set_config("auto_trade", "0", "execucao panico (linha de comando)")
         log("PÂNICO pela linha de comando: auto-trader desligado", "error")
+        inicio, feito = time.time(), {"resposta": None, "erro": None}
+        try:
+            return _cli_na_corretora("panico", feito)
+        except BaseException as e:
+            feito["erro"] = e
+            raise
+        finally:                                # [G6] só DEPOIS do pânico, e nada daqui sobe
+            _anotar_panico(inicio, feito)
+    return _cli_na_corretora("estado", {})
+
+
+def _anotar_panico(inicio, feito):
+    """[G6] Grava o pânico da linha de comando. Não muda o código de saída e espera no máximo
+    `acoes.ESPERA_FIM_S` (2 s) pela linha no arquivo."""
+    try:
+        import acoes
+        r = feito["resposta"]
+        acoes.registrar_antes_de_sair("panico", {}, inicio, r,
+                                      feito["erro"] if r is None else None, "linha_de_comando")
+    except Exception as e:
+        log(f"[G6] pânico pela linha de comando não gravado: {type(e).__name__}: {str(e)[:120]}",
+            "error")
+
+
+def _cli_na_corretora(comando, feito):
+    """`estado` e `panico`, com o `auto_trade` já desligado no segundo. `feito` devolve a quem
+    grava o que o pânico respondeu."""
     cfg = db.get_config()
     if not real(cfg):
         print(f"conta em papel (banco {db.DB}): nada a fazer na corretora")
+        feito["resposta"] = {"nada": True}
         return 0
     try:
         c = obter(cfg)
     except Exception as e:
+        feito["erro"] = e
         print(f"FALHOU falar com a corretora ({type(e).__name__}: {C.limpo(e)[:200]}). "
               "auto_trade=0 gravado. Os stops estão NA Binance e seguem valendo; para fechar "
               "agora: app da Binance, Futuros > Posições.")
         return 1
-    if argv[0] == "panico":
-        r = panico()
+    if comando == "panico":
+        r = feito["resposta"] = panico()
         print(json.dumps(r, ensure_ascii=False, default=str))
     pos, ords = c.posicoes(), c.ordens_abertas()
     with db.conectar() as con:
@@ -2171,7 +2200,7 @@ def _cli(argv):
           f"no livro: {livro} posição(ões) aberta(s) | auto_trade={db.get_config().get('auto_trade')}")
     for p in pos:
         print(f"  {p['direcao']} {p['simbolo']} qty {p['qty']} entrada {p['entrada']}")
-    return 0 if argv[0] == "estado" or not (pos or r["falhas"]) else 1
+    return 0 if comando == "estado" or not (pos or r["falhas"]) else 1
 
 
 if __name__ == "__main__":

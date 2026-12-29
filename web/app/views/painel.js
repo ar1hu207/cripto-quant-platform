@@ -437,15 +437,16 @@
   }
   async function toggleAuto() {
     var e = A.estado; if (!e) return; var cfg = e.config || {}, on = String(cfg.auto_trade) === '1';
+    var m = A.motivo.campo('ligar_auto');
     if (!on) {
-      var ok = await A.dialogo({ titulo: 'Ligar o Apollo', ok: 'Ligar',
+      var ok = await A.dialogo({ titulo: 'Ligar o Apollo', ok: 'Ligar', aoAbrir: m.liga,
         corpo: '<p>Ele passa a abrir e fechar posições sozinho na <b>' + A.NOME_CONTA + '</b>, com a config de agora:</p><div class="diff">' +
           '<div><span>risco por trade</span><b>' + F.f2((parseFloat(cfg.risco_por_trade) || 0) * 100) + '%</b></div><div><span>convicção mínima</span><b>' + A.esc(cfg.auto_conviccao_min) + '</b></div>' +
           '<div><span>máx. posições</span><b>' + A.esc(cfg.auto_max_posicoes) + '</b></div><div><span>alavancagem</span><b>' + A.esc(cfg.auto_lev_modo) + '</b></div><div><span>execução</span><b>' + A.esc(cfg.exec_modo) + '</b></div></div>' +
-          '<p class="mute">Trava diária e teto de risco aberto continuam valendo. Para mudar a config, use o módulo Apollo antes de ligar.</p>' });
+          '<p class="mute">Trava diária e teto de risco aberto continuam valendo. Para mudar a config, use o módulo Apollo antes de ligar.</p>' + m.html });
       if (!ok) return;
     }
-    try { await A.api('/auto', { auto_trade: on ? '0' : '1' }); A.toast(on ? 'Apollo pausado: posições abertas seguem com stop' : 'Apollo ligado'); A.carregar(); }
+    try { await A.api(m.rota('/auto'), { auto_trade: on ? '0' : '1' }); A.toast(on ? 'Apollo pausado: posições abertas seguem com stop' : 'Apollo ligado'); A.carregar(); }
     catch (err) { A.toast('Erro: ' + A.erroTxt(err), 'neg'); }
   }
   function trava(e) {

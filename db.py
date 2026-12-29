@@ -394,6 +394,9 @@ CONFIG_PADRAO = {
     # [G2] Grava por que cada sinal nao abriu (`motivos.py`, em `gravacao-trading.db`). So
     # gravacao: nenhuma regra le. Nasce desligada.
     "grava_motivos": "0",
+    # [G6] Grava cada acao manual do dono com hora, preco e motivo (`acoes.py`, em
+    # `gravacao-trading.db`). So gravacao: nenhuma regra le. Nasce desligada.
+    "grava_acoes": "0",
     # [SC-1] Saida por cascata contra (`cascata.py`): fecha ANTES do stop a posicao perdedora que
     # esta sendo varrida por liquidacao do lado dela. off | sombra | ativo. Nasce off nas cinco;
     # o dono pediu `ativo` na conta A em 11/12. Na conta em corretora so liga no servidor.

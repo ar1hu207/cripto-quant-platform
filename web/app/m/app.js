@@ -166,13 +166,14 @@
       '<div><span>Posições abertas</span><span>' + n + ' → <b>0</b></span></div>' +
       (no ? '<div><span>Ordens post-only descansando</span><span>' + no + ' → <b>0</b> (canceladas)</span></div>' : '') + '</div>' +
       '<p class="note">Religar o Apollo depois exige ação explícita na aba Apollo.</p>';
-    if (!(await sheet({ titulo: 'Pânico · ' + NOME_CONTA, corpo: corpo, perigo: true, slide: { txt: 'Arraste para o pânico', perigo: true } }))) return;
-    await executaPanico();
+    var m = A.motivo.campo('panico');
+    if (!(await sheet({ titulo: 'Pânico · ' + NOME_CONTA, corpo: corpo + m.html, perigo: true, slide: { txt: 'Arraste para o pânico', perigo: true }, aoAbrir: m.liga }))) return;
+    await executaPanico(m);
   }
   /* o POST em si; quem chama já teve o arraste (sheet do topo, ou o cartão da aba Apollo) */
-  async function executaPanico() {
+  async function executaPanico(m) {
     try {
-      var r = await A.api('/panico', {});
+      var r = await A.api(m ? m.rota('/panico') : '/panico', {});
       A.toast('Pânico: ' + r.fechadas + (r.fechadas === 1 ? ' posição fechada' : ' posições fechadas') + (r.ordens_canceladas ? ' · ' + r.ordens_canceladas + (r.ordens_canceladas === 1 ? ' ordem cancelada' : ' ordens canceladas') : '') + A.panicoVarridas(r) + ' · P&L ' + F.money(r.pnl) + ' · auto desligado', 'neg');
       A.carregar();
       /* posição que falhou ao fechar volta nomeada em `falhas`: um toast de 3 s não basta para isso */
@@ -185,17 +186,19 @@
     var corpo = '<p class="note">Fecha a posição <b>' + esc(p.direcao) + ' ' + esc(p.alavancagem) + 'x</b> a mercado. A saída paga taxa taker.</p>' +
       '<div class="diff"><div><span>P&amp;L agora</span><b class="' + F.cls(p.pnl) + '">' + F.money(p.pnl) + '</b></div><div><span>Margem</span><span>' + F.brl(p.valor_reais) + '</span></div></div>' +
       '<p class="note">O P&amp;L final é o do preço na hora da execução, não o deste retrato.</p>';
-    if (!(await sheet({ titulo: 'Fechar ' + F.par(p.ativo), corpo: corpo, perigo: true, slide: { txt: 'Arraste para fechar', perigo: true } }))) return false;
+    var m = A.motivo.campo('fechar');
+    if (!(await sheet({ titulo: 'Fechar ' + F.par(p.ativo), corpo: corpo + m.html, perigo: true, slide: { txt: 'Arraste para fechar', perigo: true }, aoAbrir: m.liga }))) return false;
     try {
-      var r = await A.api('/fechar', { id: p.id });
+      var r = await A.api(m.rota('/fechar'), { id: p.id });
       if (r.ok === false) { A.toast(r.erro, 'neg'); return false; }
       A.toast(r.pnl == null ? 'Posição já estava fechada' : 'Posição fechada · P&L ' + F.money(r.pnl)); A.carregar(); return true;
     } catch (err) { A.toast('Erro: ' + A.erroTxt(err), 'neg'); return false; }
   }
   /* [TP-5] apertar o stop é irreversível e, na conta real, mexe numa ordem: pede o arraste como o fechar */
   async function stopNaEntrada(p) {
-    if (!(await sheet({ titulo: 'Stop na entrada · ' + F.par(p.ativo), corpo: A.stop0.corpo(p), slide: { txt: 'Arraste para mover o stop' } }))) return;
-    await A.stop0.gravar(p);
+    var m = A.motivo.campo('stop_entrada');
+    if (!(await sheet({ titulo: 'Stop na entrada · ' + F.par(p.ativo), corpo: A.stop0.corpo(p) + m.html, slide: { txt: 'Arraste para mover o stop' }, aoAbrir: m.liga }))) return;
+    await A.stop0.gravar(p, m);
   }
   async function pular(s) {
     /* {ok:false} com HTTP 200 = o sinal já saiu da fila (o Apollo o abriu): não é "pulado" */
@@ -203,16 +206,17 @@
     catch (err) { A.toast('Erro: ' + A.erroTxt(err), 'neg'); return false; }
   }
   async function alternaAuto() {
-    var e = A.estado; if (!e) return; var cfg = e.config || {}, on = String(cfg.auto_trade) === '1';
+    var e = A.estado; if (!e) return; var cfg = e.config || {}, on = String(cfg.auto_trade) === '1', m = null;
     if (!on) {
       var corpo = '<p class="note">Ele passa a abrir e fechar posições sozinho na <b>' + NOME_CONTA + '</b>, com a config de agora:</p><div class="diff">' +
         '<div><span>risco por trade</span><b>' + F.f2((parseFloat(cfg.risco_por_trade) || 0) * 100) + '%</b></div><div><span>convicção mínima</span><b>' + esc(cfg.auto_conviccao_min) + '</b></div>' +
         '<div><span>máx. posições</span><b>' + esc(cfg.auto_max_posicoes) + '</b></div><div><span>alavancagem</span><b>' + esc(levTxt(cfg)) + '</b></div><div><span>execução</span><b>' + (cfg.exec_modo === 'post_only' ? 'post-only' : 'mercado') + '</b></div></div>' +
         '<p class="note">Trava diária e teto de risco aberto continuam valendo. A config se muda na versão completa, antes de ligar.</p>';
-      if (!(await sheet({ titulo: 'Ligar o Apollo', corpo: corpo, slide: { txt: 'Arraste para ligar' } }))) { if (tela && tela.update) tela.update(A.estado); return; }
+      m = A.motivo.campo('ligar_auto');
+      if (!(await sheet({ titulo: 'Ligar o Apollo', corpo: corpo + m.html, slide: { txt: 'Arraste para ligar' }, aoAbrir: m.liga }))) { if (tela && tela.update) tela.update(A.estado); return; }
     }
     /* pausar não pede arraste: apertar a guarda pode sempre (CLAUDE.md §2); as posições seguem com stop */
-    try { await A.api('/auto', { auto_trade: on ? '0' : '1' }); A.toast(on ? 'Apollo pausado: posições abertas seguem com stop' : 'Apollo ligado'); A.carregar(); }
+    try { await A.api(m ? m.rota('/auto') : '/auto', { auto_trade: on ? '0' : '1' }); A.toast(on ? 'Apollo pausado: posições abertas seguem com stop' : 'Apollo ligado'); A.carregar(); }
     catch (err) { A.toast('Erro: ' + A.erroTxt(err), 'neg'); if (tela && tela.update) tela.update(A.estado); }
   }
   /* [TD-1] A chave rápida do filtro do diário (regra e gravação no app/comum.js, A.filtro). Desligar afrouxa
@@ -509,9 +513,11 @@
         '<label class="fld">RISCO %<input class="inp" id="tk-risco" type="number" inputmode="decimal" min="0.1" max="20" step="0.1" value="' + (+risco0.toFixed(2)) + '"></label></div>' +
         '<div id="tk-prev" style="display:grid;gap:0"></div><p class="note">Execução ' + exec + '. O risco digitado aqui só dimensiona este trade; não muda a config.</p></section>' +
         '<div id="tk-avisos" style="display:grid;gap:8px"></div>' +
+        (self.motivo = A.motivo.campo('abrir')).html +
         slideHtml('Arraste para confirmar', false, 'tk-slide') +
         '<button type="button" class="btn ghost block" id="sn-pular">Pular este sinal</button>';
       var v = $('tk-valor'); v.value = A.ticket.calc(s, lev0, risco0).valor;
+      self.motivo.liga($('sn-corpo'));
       ['tk-valor', 'tk-lev', 'tk-risco'].forEach(function (id) { $(id).addEventListener('input', function () { self.previa(); }); });
       $('sn-pular').addEventListener('click', async function () { if (await pular(s)) location.hash = '#operar'; });
       armaSlide($('tk-slide'), function () { return self.confirma(); });
@@ -554,7 +560,7 @@
       if (!this.ok || !this.naFila) { A.toast('Ajuste o ticket: do jeito que está, o backend recusa', 'warn'); return false; }
       if (this.busy) return false; this.busy = true;
       try {
-        var r = await A.api('/confirmar', { sinal_id: s.id, valor_reais: v, alavancagem: l });
+        var r = await A.api(this.motivo.rota('/confirmar'), { sinal_id: s.id, valor_reais: v, alavancagem: l });
         if (r && r.ok === false) { A.toast(r.erro, 'neg'); return false; }
         A.toast(r.tipo === 'ordem' ? 'Ordem post-only colocada: ' + F.par(s.ativo) + ' ' + s.direcao + ' · ' + F.brl(v) + ' @ ' + l + 'x' : s.direcao + ' ' + F.par(s.ativo) + ' aberto · ' + F.brl(v) + ' @ ' + l + 'x');
         A.carregar(); setTimeout(function () { location.hash = '#operar'; }, 700); return true;

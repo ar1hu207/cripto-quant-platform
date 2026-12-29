@@ -226,13 +226,14 @@
   async function lerStatus() { try { var s = await A.api('/status'); if (!S) return; S.status = s; if (S.estado) status(S.estado); } catch (e) {} }
   async function toggleAuto() {
     var e = A.estado; if (!e) return; var cfg = e.config || {}, liga = !on(e);
+    var m = A.motivo.campo('ligar_auto');
     if (liga) {
-      var ok = await A.dialogo({ titulo: 'Ligar o Apollo', ok: 'Ligar',
+      var ok = await A.dialogo({ titulo: 'Ligar o Apollo', ok: 'Ligar', aoAbrir: m.liga,
         corpo: '<p>Ele passa a abrir e fechar posições sozinho na <b>' + A.NOME_CONTA + '</b> com a config gravada agora' + (S.mudancas && Object.keys(S.mudancas).length ? ' (as alterações não salvas do editor <b>não</b> entram)' : '') + ':</p><div class="diff">' +
-          ['risco_por_trade', 'auto_conviccao_min', 'auto_max_posicoes', 'auto_lev_modo', 'alavancagem_padrao', 'exec_modo'].map(function (k) { return '<div><span>' + nome(k) + '</span><b>' + A.esc(mostra(k, cfg[k], S.cat && S.cat.parametros[k])) + '</b></div>'; }).join('') + '</div>' });
+          ['risco_por_trade', 'auto_conviccao_min', 'auto_max_posicoes', 'auto_lev_modo', 'alavancagem_padrao', 'exec_modo'].map(function (k) { return '<div><span>' + nome(k) + '</span><b>' + A.esc(mostra(k, cfg[k], S.cat && S.cat.parametros[k])) + '</b></div>'; }).join('') + '</div>' + m.html });
       if (!ok) return;
     }
-    try { await A.api('/auto', { auto_trade: liga ? '1' : '0' }); A.toast(liga ? 'Apollo ligado' : 'Apollo pausado: posições abertas seguem com stop'); addTl(liga ? 'Fui <b>ligado</b> por você.' : 'Fui <b>pausado</b> por você.'); A.carregar(); }
+    try { await A.api(m.rota('/auto'), { auto_trade: liga ? '1' : '0' }); A.toast(liga ? 'Apollo ligado' : 'Apollo pausado: posições abertas seguem com stop'); addTl(liga ? 'Fui <b>ligado</b> por você.' : 'Fui <b>pausado</b> por você.'); A.carregar(); }
     catch (err) { A.toast('Erro: ' + A.erroTxt(err), 'neg'); }
   }
 
