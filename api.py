@@ -603,6 +603,8 @@ CONFIG_CATALOGO = {
     "auto_agitacao_frac":   ("float", 0.1, 1.0),
     # [DV-2] veto pelo DVOL (autotrader._dvol_alto). 0 = desligado; o percentil vai de 0 a 1.
     "auto_dvol_corte":      ("float", 0.0, 1.0),
+    # [G5] contexto do sinal do decisor (contexto_dx.py): só gravação
+    "grava_contexto_dx":    ("bool",),
     "auto_nota_modo":       ("enum", ("off", "ordenar")),
     # [EST-1] O corte é queda: positivo faria a regra pegar toda venda, e abaixo de −50% em 7
     # dias não sobra amostra para a medida dizer nada.
@@ -912,6 +914,10 @@ CONFIG_RACIONAL = {
         "caiu à metade na reserva; barra ~22% dos sinais, em blocos de dias seguidos (2024: 31%). "
         "Sem leitura da Deribit o sinal abre. Ligar é apertar; o lugar de ligar primeiro é uma "
         "conta de teste, depois de ler `sinais.dvol_pct` contra o desfecho."),
+    "grava_contexto_dx": (
+        "Nasce DESLIGADA. Ligada, o sinal do decisor de exaustão também grava `parede_4h`, "
+        "`dvol_pct` e a idade e a amplitude do diário (`d1_*`), só com o que já está em cache "
+        "(sem cache fica vazio). Não muda entrada, saída, tamanho nem risco, nem a regra dx-v1."),
     "auto_nota_modo": (
         "VIVO off = a vaga vai para a maior convicção, como sempre foi. `ordenar` = vai para a "
         "maior nota do modelo M2 do T25 (`sinais.nota`, `nota.py`): gradient boosting em 26 "
@@ -1126,6 +1132,16 @@ def _enxugar(linhas):
     """Tira das linhas as colunas da corretora que estão vazias. Coluna preenchida nunca sai."""
     return [{k: v for k, v in r.items() if not (v is None and k in _COLUNAS_CORRETORA)}
             for r in linhas]
+
+
+# [G5] Só o sinal do decisor preenche estas, e nenhuma tela as lê: vazias, não engordam o `/estado`.
+_COLUNAS_G5 = frozenset({"d1_idade", "d1_idade_piso", "d1_amp_z", "d1_amp_lado", "d1_amp_n"})
+
+
+def _pendentes_novos():
+    """A fila de sinais 'novo' que o painel recebe, sem as colunas do [G5] que estão vazias."""
+    return [{k: v for k, v in r.items() if not (v is None and k in _COLUNAS_G5)}
+            for r in db.listar("sinais", 30, "WHERE status='novo'")]
 
 
 def _sem_mascara(body):
@@ -1574,7 +1590,7 @@ def estado():
         # login e um badge de risco desatualizado é pior que badge nenhum. O `cfg` acima é
         # reusado de propósito: zero consulta a mais.
         "perfil_risco": db.perfil_ativo(cfg),
-        "pendentes": db.listar("sinais", 30, "WHERE status='novo'"),
+        "pendentes": _pendentes_novos(),
         "posicoes": _enxugar(db.listar("posicoes", 50, "WHERE status='aberta'")),
         "trades": _enxugar(db.listar("trades", 30)),
         # [P2-11] a série INTEIRA (a poda a mantém pequena), reduzida a ~125 pontos pelo
@@ -1705,7 +1721,7 @@ def set_perfil(req: PerfilReq):
 
 @app.get("/pendentes")
 def pendentes():
-    return db.listar("sinais", 30, "WHERE status='novo'")
+    return _pendentes_novos()
 
 
 @app.get("/posicoes")

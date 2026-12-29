@@ -289,6 +289,9 @@ CONFIG_PADRAO = {
     # T63): +0,54R/trade na descoberta, +0,25R na reserva, e a carteira melhora. Ver
     # `autotrader._dvol_alto`. Ligar é decisão do dono, e o lugar é uma conta de teste.
     "auto_dvol_corte": "0",          # 0 = desligado | 0.8 = o corte medido
+    # [G5] Grava no sinal do decisor de exaustao a parede de 4h, o DVOL e a idade e amplitude do
+    # d1, so com o que ja esta em cache (`contexto_dx.py`). So gravacao. Nasce desligada.
+    "grava_contexto_dx": "0",
     # [NT-1] Quem fica com a vaga quando há mais candidatos que vagas no ciclo: a maior
     # convicção (off, como sempre foi) ou a maior nota do modelo M2 do T25 (`sinais.nota`).
     # Não barra nada: com vaga para todos, a chave não muda nenhuma entrada. Ver `nota.py`.
@@ -574,7 +577,11 @@ def _migrar(c):
                             ("fg", "INTEGER"), ("primaria", "TEXT"),      # [MKT-1] leitura de
                             ("funding30", "REAL"), ("z_sardinha", "REAL"),  # mercado
                             ("z_baleia", "REAL"),
-                            ("dx", "TEXT")],                              # [DX-1] pecas do decisor, JSON
+                            ("dx", "TEXT"),                               # [DX-1] pecas do decisor, JSON
+                            # [G5] idade e amplitude do d1, so no sinal do decisor (contexto_dx.py)
+                            ("d1_idade", "INTEGER"), ("d1_idade_piso", "INTEGER"),
+                            ("d1_amp_z", "REAL"), ("d1_amp_lado", "INTEGER"),
+                            ("d1_amp_n", "INTEGER")],
                  "posicoes": [("conviccao", "REAL"), ("sinal_id", "INTEGER"),
                               ("taxa_entrada", "REAL"),
                               ("stop_abertura", "REAL"), ("risco_abertura", "REAL"),
