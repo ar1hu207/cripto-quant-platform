@@ -218,7 +218,7 @@ def test_0x0_confirma_antes_de_gravar_e_grava_num_lugar_so():
     assert comum.count("'/stop-entrada'") == 1 and "stop-entrada" not in casca + m
     for js, pede in ((casca, "dialogo("), (m, "slide:")):
         f = re.search(r"async function stopNaEntrada\(.*?\n  \}\n", js, re.S).group(0)
-        assert f.index(pede) < f.index("A.stop0.gravar(p)")
+        assert f.index(pede) < f.index("A.stop0.gravar(p, m)")
     for v in ("painel", "operar", "analise"):
         js = _ler(WEB, "app", "views", v + ".js")
         assert "A.stop0.botao(p)" in js and "A.stopNaEntrada(" in js, v
