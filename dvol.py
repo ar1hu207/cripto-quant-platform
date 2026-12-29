@@ -56,6 +56,12 @@ def percentil_de(raw, agora_ms):
     return {"dvol": round(v, 2), "pct": round(p, 4)}
 
 
+def em_cache(agora_ms):
+    """[G5] `{"dvol", "pct"}` de ontem se ALGUÉM já o buscou hoje, senão None. Nunca vai à rede."""
+    ent = _cache.get("btc")
+    return ent[1] if ent and ent[0] == int(agora_ms // DIA_MS) else None
+
+
 def contexto(agora_ms=None):
     """`{"dvol", "pct"}` de ontem. Uma requisição por dia UTC; levanta em falha de rede ou
     resposta vazia (vazio não é "sem medição", é a fonte não respondendo direito -- e ficaria no
