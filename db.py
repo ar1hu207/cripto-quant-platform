@@ -391,6 +391,9 @@ CONFIG_PADRAO = {
     # tendencia segue gravando sinais, para o desfecho de 24 h continuar medindo as duas).
     "dx_ativo": "0",
     "dx_exclusivo": "0",
+    # [G7] Grava a duracao de cada ciclo do worker (`duracao.py`, mesmo arquivo das gravacoes).
+    # So gravacao: nenhuma regra le. Nasce desligada.
+    "grava_ciclos": "0",
     # [G2] Grava por que cada sinal nao abriu (`motivos.py`, em `gravacao-trading.db`). So
     # gravacao: nenhuma regra le. Nasce desligada.
     "grava_motivos": "0",
