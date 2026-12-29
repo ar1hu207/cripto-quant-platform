@@ -293,3 +293,51 @@ def test_painel_usa_os_mesmos_codigos():
     for acao, itens in listas:
         assert acao in acoes.ACOES, acao
         assert set(re.findall(r"'(\w+)'", itens)) <= set(acoes.MOTIVOS), acao
+
+
+@pytest.mark.parametrize("problema", [None, "quebra", "trava"])
+def test_panico_pela_linha_de_comando_e_gravado(conta, monkeypatch, problema):  # noqa: F811
+    """O caminho direto do `deploy/panico.sh`. Lê o arquivo SEM esperar a fila: o processo sai
+    logo em seguida, então a linha tem de estar lá quando `_cli` volta."""
+    for k, v in dict(corretora="demo", tp_ativo="0", grava_acoes="1", corretora_ns="abc123",
+                     corretora_nocional_max="5000").items():
+        db.set_config(k, v, "teste")
+    execucao.usar(Falsa())
+    execucao._recusas.clear()
+    execucao._reconciliado["mono"] = None
+    execucao.reconciliar()
+    _post(_cli(), "/confirmar", {"sinal_id": semear_sinal(), "valor_reais": 50, "alavancagem": 2})
+    assert gravacao.esperar()
+
+    solta, original = threading.Event(), acoes._gravar
+
+    def lenta(*a):
+        if problema == "quebra":
+            raise RuntimeError("quebrou")
+        if problema == "trava":
+            solta.wait(60)
+        time.sleep(0.3)
+        original(*a)
+    monkeypatch.setattr(acoes, "_gravar", lenta)
+    try:
+        inicio = time.monotonic()
+        assert execucao._cli(["panico"]) == 0
+        assert time.monotonic() - inicio < 10
+        if problema is None:
+            con = sqlite3.connect(gravacao.caminho())
+            linhas = con.execute("SELECT acao, resultado, origem, ativo FROM acoes_manuais "
+                                 "WHERE acao LIKE 'panico%' ORDER BY id").fetchall()
+            con.close()
+            assert linhas == [("panico", "feito", "linha_de_comando", None),
+                              ("panico_fechar", "feito", "linha_de_comando", "BTC/USDT")]
+    finally:
+        solta.set()
+        assert gravacao.esperar(30)
+
+
+@pytest.mark.parametrize("valor", ["on", "sim", "yes", "TRUE", " 1 "])
+def test_ligar_e_classificado_pelo_valor_aplicado(banco, sem_rede, valor):
+    _ligar()
+    assert _post(_cli(), "/auto", {"auto_trade": valor})[0] == 200
+    assert db.get_config()["auto_trade"] == "1"
+    assert [x["acao"] for x in _linhas()] == ["ligar_auto"]

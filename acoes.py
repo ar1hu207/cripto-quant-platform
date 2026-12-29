@@ -7,7 +7,8 @@ a tela estava nem por quê; pular um sinal e levar o stop à entrada não deixam
 não se reconstrói depois.
 
 Tabela `acoes_manuais`, no arquivo próprio de `gravacao.py` (não no `trading.db`), uma linha por
-ação. Só entra o que veio por rota do painel (ou `deploy/r.sh config`, que é o dono no servidor):
+ação. Só entra o que veio por rota do painel (origem `painel`), por `deploy/r.sh config`
+(`servidor`) ou pelo pânico da linha de comando (`linha_de_comando`), que são o dono no servidor:
 o auto-trader, a reconciliação e o worker chamam o motor, não as rotas, e não passam por aqui.
 
   acao        lista fechada `ACOES`. `panico_fechar` é cada posição que o pânico fechou ou não.
@@ -27,6 +28,7 @@ import functools
 import inspect
 import pathlib
 import sqlite3
+import threading
 import time
 
 import pandas as pd
@@ -57,6 +59,7 @@ TABELA = gravacao.Tabela(
     indices=(("fato_ms",),))
 
 _LIGADO = ("1", "true", "True")
+ESPERA_FIM_S = 2.0          # teto do que um processo que vai terminar espera pela própria linha
 
 
 def manual(rota):
@@ -106,7 +109,7 @@ def registrar(rota, args, inicio, resposta, erro, origem="painel"):
     if rota in ("auto", "config"):                  # só conta quando mexe em ligar e desligar
         if not isinstance(corpo, dict) or "auto_trade" not in corpo:
             return False
-        acao = "ligar_auto" if str(corpo["auto_trade"]) in _LIGADO else "desligar_auto"
+        acao = "ligar_auto" if _ligou(corpo["auto_trade"]) else "desligar_auto"
     else:
         acao = rota
     r = resposta if isinstance(resposta, dict) else {}
@@ -123,11 +126,47 @@ def registrar(rota, args, inicio, resposta, erro, origem="painel"):
         TABELA, lambda con: _gravar(con, origem_db, linha, r, desde))
 
 
+def _ligou(valor):
+    """O que o bot aplicou, pela conversão do próprio catálogo (`on`, `sim` e `TRUE` ligam). Valor
+    que o catálogo recusa não ligou nada."""
+    import api                                  # `api` importa este módulo: só aqui dentro
+    try:
+        return api._validar_config("auto_trade", valor) == "1"
+    except ValueError:
+        return False
+
+
+def registrar_antes_de_sair(rota, args, inicio, resposta, erro, origem):
+    """`registrar` para processo que termina em seguida (linha de comando). Tudo, inclusive ler a
+    config e escrever, roda numa thread à parte, e quem chama espera no máximo `ESPERA_FIM_S`.
+    Nunca levanta; o que não coube no prazo se perde."""
+    fim = time.monotonic() + ESPERA_FIM_S
+
+    def gravar():
+        try:
+            if (registrar(rota, args, inicio, resposta, erro, origem)
+                    and not gravacao.esperar(max(0.0, fim - time.monotonic()))):
+                log(f"[G6] ação manual não confirmada no arquivo em {ESPERA_FIM_S}s ({rota})",
+                    "error")
+        except Exception as e:
+            log(f"[G6] ação manual não gravada ({rota}): {type(e).__name__}: {str(e)[:120]}",
+                "error")
+
+    try:
+        t = threading.Thread(target=gravar, name="gravacao-fim", daemon=True)
+        t.start()
+        t.join(max(0.0, fim - time.monotonic()))
+    except Exception as e:
+        log(f"[G6] ação manual não gravada ({rota}): {type(e).__name__}: {str(e)[:120]}", "error")
+
+
 def _resultado(acao, r, erro):
     if erro is not None:
         # HTTPException é recusa escrita na rota (422, 409, 400); o resto é falha de verdade
         return "recusado" if getattr(erro, "status_code", 500) < 500 else "falhou"
     if acao == "panico":
+        if r.get("nada"):                       # linha de comando em conta de papel
+            return "sem_efeito"
         if r.get("falhas"):
             return "parcial" if r.get("fechadas") else "falhou"
         return "feito"
