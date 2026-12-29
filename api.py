@@ -36,6 +36,7 @@ import simulador
 import signal_engine
 import mercado
 import dca
+import duracao
 import autotrader
 import cascata
 import execucao
@@ -150,6 +151,7 @@ def worker():
     _health["iniciado"] = str(pd.Timestamp.now())
     log("worker iniciado")
     while _worker_on["v"]:
+        m = duracao.Medidor(_health["erros"])   # [G7] só grava; nada no ciclo depende dele
         try:
             # [LIVE-4] Conta em corretora: o ciclo começa lendo a verdade de LÁ. Try próprio: uma
             # leitura que falha não pode tirar do ciclo a marcação e o trailing das posições que
@@ -161,8 +163,11 @@ def worker():
                 except Exception as e:
                     _health["erros"] += 1
                     log(f"reconciliação com a corretora falhou: {type(e).__name__}: {e}", "error")
+                m.marca("reconciliar")
             simulador.processar_ordens()                # [EX-1] ordens post-only: enche ou expira
+            m.marca("ordens")
             simulador.atualizar()                       # marca/fecha posições no preço real
+            m.marca("marcacao")
             # [SC-1] Saída por cascata contra, DEPOIS da marcação: stop e trailing já rodaram
             # neste ciclo. Try próprio: rede que falha aqui não tira do ciclo o resto dele.
             try:
@@ -170,25 +175,33 @@ def worker():
             except Exception as e:
                 _health["erros"] += 1
                 log(f"[SC-1] saída por cascata falhou: {type(e).__name__}: {e}", "error")
+            m.marca("cascata")
             # [F-9] o gestor de saída só roda no ciclo quando o auto-trader PODE agir sobre ele;
             # com o trailing ligado (o vivo), quem pede é o painel, sob demanda (`GET /saidas`).
-            saidas = _calcular_saidas() if _saidas_decidem(db.get_config()) else []
+            cfg = db.get_config()
+            m.config(cfg)
+            saidas = _calcular_saidas() if _saidas_decidem(cfg) else []
+            m.marca("saidas")
             dca.processar_devidos()                     # aportes DCA vencidos
+            m.marca("dca")
             try:
                 _auto["v"] = autotrader.auto_executar(saidas)   # bot abre/fecha sozinho (se ligado)
             except Exception as e:                      # falha do bot não derruba o snapshot de equity abaixo
                 _health["erros"] += 1
                 log(f"auto-trader erro: {e}", "error")
+            m.marca("auto")
             banca_agora, equity_agora = _banca_e_equity()   # as duas do mesmo instante
             with db.conectar() as c:                    # snapshot de equity p/ o gráfico
                 c.execute("INSERT INTO equity(ts,banca,equity_total) VALUES(?,?,?)",
                           (str(pd.Timestamp.now()), banca_agora, equity_agora))
+            m.marca("equity")
             _health["ultimo_ciclo"] = str(pd.Timestamp.now())
             _vigia["ultimo"] = time.monotonic()
             _sd_notify(b"WATCHDOG=1")           # [vigia] só ciclo COMPLETO alimenta o watchdog
         except Exception as e:                          # nunca derruba o loop
             _health["erros"] += 1
             log(f"worker erro: {e}", "error")
+            m.quebra()
         # [P2-15] o scan sai de dentro do try acima: falha na marcação não consome mais o
         # slot da varredura. Fica DEPOIS do ciclo, e não antes, porque marcar posição é o
         # caminho do stop/liquidação — atrasá-lo pela duração do scan seria trocar um
@@ -200,6 +213,7 @@ def worker():
             except Exception as e:                      # já reagendado: erro não trava a cadência
                 _health["erros"] += 1
                 log(f"scan erro: {e}", "error")
+            m.marca("varredura")
         # [P2-11] retenção da curva de equity, 1x por dia. Bloco PRÓPRIO, fora do try
         # acima: faxina de banco não pode nem derrubar o ciclo nem ser derrubada por ele.
         # Marca o dia ANTES de podar — se a poda falhar, ela volta amanhã e não a cada 15s
@@ -214,6 +228,8 @@ def worker():
             except Exception as e:
                 _health["erros"] += 1
                 log(f"poda da equity falhou: {e}", "error")
+            m.marca("poda")
+        m.gravar(_health["erros"])              # [G7] enfileira e segue; não espera o disco
         _health["ciclos"] += 1
         time.sleep(POLL_ATUALIZAR)
 
@@ -660,6 +676,7 @@ CONFIG_CATALOGO = {
     # [DX-1] decisor de exaustão (exaustao.py) e o coletor de liquidações que sobe com ele
     "dx_ativo":             ("bool",),
     "dx_exclusivo":         ("bool",),
+    "grava_ciclos":         ("bool",),
     "grava_motivos":        ("bool",),
     # [SC-1] saída por cascata contra (cascata.py): fecha a perdedora antes do stop
     "sc_modo":              ("enum", cascata.MODOS),
@@ -720,6 +737,9 @@ CONFIG_CATALOGO = {
 # Formato: texto por chave, servido pelo `GET /catalogo`. Chave sem racional aqui é chave sem
 # decisão registrada — e o `None` no catálogo diz isso em vez de inventar uma justificativa.
 CONFIG_RACIONAL = {
+    "grava_ciclos": (
+        "Nasce DESLIGADA. Ligada, o worker grava quanto durou cada ciclo e cada etapa (tabela "
+        "`ciclos`, fora do `trading.db`, guardada por 90 dias). Não muda decisão nenhuma."),
     "grava_motivos": (
         "Nasce DESLIGADA. Ligada, o auto-trader grava por que cada sinal não abriu (tabela "
         "`candidatos`). Não muda entrada, saída, tamanho nem risco."),
