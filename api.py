@@ -662,6 +662,7 @@ CONFIG_CATALOGO = {
     "dx_exclusivo":         ("bool",),
     # [SC-1] saída por cascata contra (cascata.py): fecha a perdedora antes do stop
     "sc_modo":              ("enum", cascata.MODOS),
+    "grava_precos_ordem":   ("bool",),
     # [LIVE-2] conta em corretora (execucao.py). `corretora` é a chave que troca papel por
     # ordem de verdade; o `POST /config` só a aceita na instância habilitada, com o livro vazio
     # (`execucao.trocar_modo`). `trava_total_em` e `corretora_ns` são ESTADO e não estão aqui,
@@ -719,6 +720,9 @@ CONFIG_CATALOGO = {
 # Formato: texto por chave, servido pelo `GET /catalogo`. Chave sem racional aqui é chave sem
 # decisão registrada — e o `None` no catálogo diz isso em vez de inventar uma justificativa.
 CONFIG_RACIONAL = {
+    "grava_precos_ordem": (
+        "Nasce DESLIGADA. Ligada, cada ordem criada guarda os preços que o bot já tinha em memória "
+        "e, na conta em corretora, cada saída por stop ou alvo guarda o gatilho. Sem chamada nova."),
     "dx_ativo": (
         "Nasce DESLIGADO nas cinco contas. Liga o decisor de exaustão (`exaustao.py`, regra dx-v1, "
         "pedido do dono em 11/12/2026): entra A FAVOR do diário (d1) quando o movimento contrário "

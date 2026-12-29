@@ -48,6 +48,7 @@ import alvos
 import corretora as C
 import db
 import push
+import precos_ordem
 import simulador
 from logbot import log
 
@@ -339,6 +340,7 @@ def executar(sinal_id, valor_reais, alavancagem, exige_auto=False):
     post_only = str(cfg.get("exec_modo", "mercado")) == "post_only"
     try:
         marca = float(c.marks([ativo])[ativo])
+        precos_ordem.viu_marks({ativo: marca})                # [G4]
         ref = marca * (1 - d * simulador._cfg_float(cfg, "exec_maker_off", 0.0010)) if post_only else marca
         qty, preco = c.arredondar(ativo, float(valor_reais) * lev / ref, ref if post_only else None)
         entrada = preco if post_only else marca
@@ -363,6 +365,7 @@ def executar(sinal_id, valor_reais, alavancagem, exige_auto=False):
     ttl = simulador._cfg_float(cfg, "exec_ordem_ttl_s", 3600.0)
     risco = simulador._risco_posicao(valor, lev, entrada, stop)
     agora = pd.Timestamp.now()
+    fotografia = precos_ordem.foto(cfg, ativo)                # [G4] fora do lock
     with simulador._abrir_lock:
         with db.conectar() as con:
             # A conta opera em modo one-way: um ativo tem UMA posição. Uma segunda entrada no
@@ -379,10 +382,11 @@ def executar(sinal_id, valor_reais, alavancagem, exige_auto=False):
                 raise ValueError("sinal já confirmado, pulado ou expirado")
             con.execute("INSERT INTO ordens(sinal_id,ativo,direcao,preco_ref,preco_limite,"
                         "valor_reais,alavancagem,stop,conviccao,criada_em,expira_em,status,"
-                        "corretora,tipo,qty,stop_rel) VALUES(?,?,?,?,?,?,?,?,?,?,?,'pendente',?,?,?,?)",
+                        f"corretora,tipo,qty,stop_rel,{precos_ordem.COLUNAS}) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,'pendente',?,?,?,?,?,?,?,?,?,?)",
                         (sig["id"], ativo, direcao, marca, entrada, valor, lev, stop,
                          sig["conviccao"], str(agora), str(agora + pd.Timedelta(seconds=ttl)),
-                         c.nome, "limite" if post_only else "mercado", qty, stop_rel))
+                         c.nome, "limite" if post_only else "mercado", qty, stop_rel, *fotografia))
             oid = con.execute("SELECT last_insert_rowid()").fetchone()[0]
             con.execute("UPDATE ordens SET client_oid=?, stop_coid=? WHERE id=?",
                         (_coid("e", oid, cfg=cfg), _coid("p", oid, cfg=cfg), oid))
@@ -561,12 +565,13 @@ def _cancelar_stop_da_ordem(c, o):
 def _gravar_fills(con, modo_c, fs, posicao_id, papel):
     for f in fs:
         con.execute("INSERT OR IGNORE INTO fills(id,corretora,ordem_id,ativo,lado,qty,preco,taxa,"
-                    "taxa_moeda,maker,pnl_realizado,ts,posicao_id,papel) "
-                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "taxa_moeda,maker,pnl_realizado,ts,posicao_id,papel,gatilho) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (f"{modo_c}:{f['id']}", modo_c, f.get("ordem_id"), f.get("simbolo"),
                      f.get("lado"), f.get("qty"), f.get("preco"), f.get("taxa"),
                      f.get("taxa_moeda"), 1 if f.get("maker") else 0, f.get("pnl_realizado"),
-                     str(f.get("ts")) if f.get("ts") is not None else None, posicao_id, papel))
+                     str(f.get("ts")) if f.get("ts") is not None else None, posicao_id, papel,
+                     f.get("gatilho")))
 
 
 JANELA_FILLS = pd.Timedelta(days=6)  # a Binance devolve no máximo 7 dias a partir do `startTime`
@@ -1424,13 +1429,28 @@ def _motivo_externo(c, pos, fs):
 
 
 def _disparou(c, ativo, coid):
+    """A condicional disparada (a ordem, como a corretora a devolveu), ou None."""
     if not coid:
-        return False
+        return None
     try:
         o = c.buscar(ativo, coid, condicional=True)
     except Exception:
-        return False
-    return bool(o) and o.get("status") in ("disparada", "preenchida")
+        return None
+    return o if o and o.get("status") in ("disparada", "preenchida") else None
+
+
+def _marcar_gatilho(fs, ordem):
+    """[G4] Anota o preço do gatilho nos negócios que a condicional disparada gerou. Casa pelo id
+    da ordem filha que a corretora informa: sem ele, ou sem casar, o gatilho fica vazio."""
+    try:
+        filha, gatilho = ordem.get("ordem_filha"), ordem.get("gatilho")
+        if not filha or not gatilho or not precos_ordem.ligado(db.get_config()):
+            return
+        for f in fs:
+            if str(f.get("ordem_id")) == str(filha):
+                f["gatilho"] = gatilho
+    except Exception as e:                          # só gravação: não interrompe a reconciliação
+        log(f"gatilho não anotado ({type(e).__name__}: {e})", "warning")
 
 
 def _reduziu(c, pos, qty_ex):
@@ -1457,8 +1477,14 @@ def _reduziu(c, pos, qty_ex):
                     "preco": pos["preco_atual"], "taxa": 0.0, "taxa_moeda": "estimada",
                     "maker": False, "pnl_realizado": None, "ts": pd.Timestamp.now()}]
     plano = alvos.ler(pos) or {"niveis": []}
-    tps = [(i, t) for i, t in enumerate(plano.get("niveis", []))
-           if t.get("ext_id") and not t.get("feito") and _disparou(c, ativo, t.get("coid"))]
+    tps = []
+    for i, t in enumerate(plano.get("niveis", [])):
+        if not t.get("ext_id") or t.get("feito"):
+            continue
+        o = _disparou(c, ativo, t.get("coid"))
+        if o:
+            tps.append((i, t))
+            _marcar_gatilho(fs, o)
     partes = _ratear(fs, [float(t["qty"]) for _, t in tps])
     for (i, t), parte in zip(tps, partes):
         q = sum(f.get("qty") or 0 for f in parte)
@@ -1476,7 +1502,9 @@ def _reduziu(c, pos, qty_ex):
             nt = json.loads(pos["noite"]) if pos.get("noite") else {}
         except (TypeError, ValueError):
             nt = {}
-        if _disparou(c, ativo, pos.get("stop_coid")):
+        stop = _disparou(c, ativo, pos.get("stop_coid"))
+        if stop:
+            _marcar_gatilho(resto, stop)
             motivo = _motivo_do_stop(pos, resto)
         elif _disparou(c, ativo, nt.get("coid")):
             motivo = "trailing"

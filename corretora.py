@@ -200,6 +200,7 @@ def normalizar_ordem(o):
         "ativacao": _f(info.get("activatePrice")),              # o que a Binance GRAVOU
         "reduce_only": bool(o.get("reduceOnly") or info.get("reduceOnly")),
         "close_position": str(info.get("closePosition")).lower() == "true",
+        "ordem_filha": info.get("actualOrderId") or None,   # a condicional que disparou gerou ESTA
         "ts": ms_para_sp(o.get("timestamp") or info.get("updateTime") or info.get("createTime")),
     }
 

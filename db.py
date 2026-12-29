@@ -240,6 +240,9 @@ CONFIG_PADRAO = {
     "taxa_maker": "0.0002",          # taxa de MAKER por lado, cobrada so na perna de ENTRADA
     "exec_maker_off": "0.0010",      # quao abaixo do preco a ordem descansa (0,10%); [CX-1]: 0,05%-0,20% deu igual
     "exec_ordem_ttl_s": "3600",      # quanto tempo a ordem espera antes de expirar (1h = o candle que o [CX-1] mediu)
+    # [G4] Grava os precos que o bot tinha na mao ao criar a ordem (`ordens.px_*`) e o gatilho dos
+    # negocios de saida em corretora (`fills.gatilho`). So gravacao. Nasce desligada.
+    "grava_precos_ordem": "0",
     "min_conviccao": "55",     # convicção mínima (confluência geral) — era 20-35, ruído
     "adx_min": "25",           # exige TENDÊNCIA (ADX) — não opera mercado choppy
     "min_fatores": "3",        # exige >=3 confirmações (ADX/rompimento/RSI/volume)
@@ -596,7 +599,14 @@ def _migrar(c):
                  "ordens": [("corretora", "TEXT"), ("tipo", "TEXT"), ("qty", "REAL"),
                             ("qty_preenchida", "REAL"), ("client_oid", "TEXT"),
                             ("ordem_ext_id", "TEXT"), ("stop_ext_id", "TEXT"),
-                            ("stop_coid", "TEXT"), ("stop_rel", "REAL")],
+                            ("stop_coid", "TEXT"), ("stop_rel", "REAL"),
+                            # [G4] o que o processo ja tinha visto na criacao (`precos_ordem.py`):
+                            # ultimo/compra/venda do spot e o mark do perpetuo, cada um com a
+                            # idade. NULL = chave desligada ou dado nunca visto.
+                            ("px_ultimo", "REAL"), ("px_bid", "REAL"), ("px_ask", "REAL"),
+                            ("px_idade_ms", "INTEGER"), ("px_mark", "REAL"),
+                            ("px_mark_idade_ms", "INTEGER")],
+                 "fills": [("gatilho", "REAL")],     # [G4] preco do stop/alvo que gerou o negocio
                  "trades": [("conviccao", "REAL"), ("stop", "REAL"),
                             ("risco_inicial", "REAL"), ("funding", "REAL"),
                             ("ret_pct_liq", "REAL"),
