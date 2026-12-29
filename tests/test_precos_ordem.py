@@ -133,6 +133,16 @@ def test_o_lote_o_livro_e_o_funding_alimentam_a_memoria(monkeypatch):
     assert precos_ordem._mark["BTC/USDT"][1] == 2.15
 
 
+def test_um_ticker_vazio_nao_derruba_o_lote(monkeypatch):
+    """Como na `main`: o par que veio `None` fica ausente, e os outros seguem."""
+    monkeypatch.setattr(mercado, "_tcache", {})
+    monkeypatch.setattr(mercado, "par_listado", lambda a: True)
+    monkeypatch.setattr(mercado.ex_spot, "fetch_tickers",
+                        lambda a: {"BTC/USDT": {"last": 1.0}, "ETH/USDT": None, "SOL/USDT": {"last": 3.0}})
+    assert mercado.precos(["BTC/USDT", "ETH/USDT", "SOL/USDT"]) == {"BTC/USDT": 1.0, "SOL/USDT": 3.0}
+    assert set(precos_ordem._spot) == {"BTC/USDT", "SOL/USDT"}
+
+
 def test_banco_antigo_ganha_as_colunas(banco):
     with db.conectar() as c:
         for col in PX:

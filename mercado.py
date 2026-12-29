@@ -69,7 +69,8 @@ def _buscar_tickers(faltam):
     try:
         lote = ex_spot.fetch_tickers(conhecidos) or {}
         for a, t in lote.items():                              # [G4] copia em memoria
-            precos_ordem.viu(a, t.get("last"), t.get("bid"), t.get("ask"))
+            if isinstance(t, dict):                            # par ruim não leva o lote junto
+                precos_ordem.viu(a, t.get("last"), t.get("bid"), t.get("ask"))
         return lote
     except Exception:
         return {}                              # falhou: quem chama vê o ativo AUSENTE, nunca um zero
