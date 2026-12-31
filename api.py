@@ -565,6 +565,7 @@ CONFIG_CATALOGO = {
     # risco — faixas apertadas de propósito: um dígito a mais aqui é dinheiro
     "risco_por_trade":      ("float", 0.001, 0.2),
     "limite_perda_dia":     ("float", 0.0, 0.5),      # 0 = trava no primeiro centavo de perda
+    "trava_base":           ("enum", ("abertura", "fechamento")),      # [TB-1]
     "risco_aberto_max":     ("float", 0.0, 1.0),      # 0 = sem teto (semântica existente)
     "exposicao_max":        ("float", 0.0, 1.0),      # 0 = sem teto (semântica existente)
     "taxa_por_lado":        ("float", 0.0, 0.01),
@@ -841,6 +842,12 @@ CONFIG_RACIONAL = {
         "agressivo sobrevive: a 3% por trade, menos de dois stops cheios trancam o dia; a 1%, "
         "cinco. O mesmo 5% significa coisas diferentes em cada perfil, e por isso ele fica "
         "FORA dos perfis — mexer nele é mexer no freio de emergência, não no acelerador."),
+    "trava_base": (
+        "VIVO abertura: a trava do dia conta da primeira leitura de hoje. Com o servidor desligado "
+        "à noite, essa leitura já vem com a perda da madrugada dentro, e ela não conta. "
+        "`fechamento` conta do último patrimônio gravado antes de hoje, quando ele é maior que a "
+        "primeira leitura: só aperta, nunca afrouxa. O teto de risco aberto não muda. Na conta do "
+        "dinheiro, voltar para `abertura` é só no servidor."),
     "trailing_unidade": (
         "VIVO \"R\". 1R é a distância entrada→stop DA ABERTURA (`posicoes.stop_abertura`, "
         "imutável), que é a mesma unidade em que o stop de entrada já é dimensionado (3×ATR). "
@@ -2507,6 +2514,9 @@ def _so_aperta(aceitos, vigente, local=False):
         if k in aceitos and str(aceitos[k]) != str(vigente.get(k) or ""):
             recusados.append(f"'{k}': nesta conta o canal de alerta só muda no servidor "
                              f"(deploy/r.sh config {k}=-)")
+    if aceitos.get("trava_base", "fechamento") != "fechamento" and vigente.get("trava_base") == "fechamento":
+        recusados.append("'trava_base': na conta do dinheiro a senha do painel só aperta a trava do "
+                         f"dia. No servidor: deploy/r.sh config trava_base={aceitos['trava_base']}")
     for k in sorted(set(aceitos) & set(LIMITES_DINHEIRO)):
         antes = _num_limite(k, vigente.get(k, db.CONFIG_PADRAO.get(k)))
         depois = _num_limite(k, aceitos[k])

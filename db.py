@@ -232,6 +232,9 @@ CONFIG_PADRAO = {
                "LINK/USDT,LTC/USDT,DOT/USDT,TRX/USDT,ATOM/USDT,NEAR/USDT,UNI/USDT,AAVE/USDT,"
                "APT/USDT,ARB/USDT,OP/USDT,INJ/USDT,FIL/USDT,SUI/USDT,ETC/USDT,BCH/USDT"),
     "limite_perda_dia": "0.05",
+    # [TB-1] De onde a trava diaria conta: `abertura` = a primeira leitura do dia; `fechamento` = o
+    # ultimo patrimonio gravado antes de hoje, se for maior que ela.
+    "trava_base": "abertura",
     "taxa_por_lado": "0.0005",       # TAKER, o que se paga hoje entrando e saindo a mercado
     # [EX-1] Execucao post-only. `exec_modo` nasce em "mercado" -- o comportamento de hoje, byte
     # por byte -- porque ligar execucao nova sozinha e mudar como o dinheiro entra sem ninguem
