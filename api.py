@@ -38,6 +38,7 @@ import mercado
 import dca
 import autotrader
 import cascata
+import chance
 import execucao
 import logbot
 import push
@@ -267,16 +268,19 @@ LOOPBACK = {"127.0.0.1", "::1"}
 # [AB-3] A conta D é a quinta instância, de papel: a combinação que as medições apontam como a
 # melhor de cada peça (entrada com o filtro d1 do T38/T70, saída da C do T51/T71, tamanho da B
 # do T24), que nenhuma das outras roda junta. Exposta em `/testeD/...`, porta 8004.
+#
+# [PE-1] A conta E, de papel, roda só o motor de probabilidade (`chance.py`). `/testeE/...`, 8005.
 CONTA = (os.environ.get("CONTA") or "A").strip().upper()
 TESTEB_URL = (os.environ.get("TESTEB_URL") or "http://127.0.0.1:8001").rstrip("/")
 TESTEC_URL = (os.environ.get("TESTEC_URL") or "http://127.0.0.1:8002").rstrip("/")
 TESTED_URL = (os.environ.get("TESTED_URL") or "http://127.0.0.1:8004").rstrip("/")
+TESTEE_URL = (os.environ.get("TESTEE_URL") or "http://127.0.0.1:8005").rstrip("/")
 # [LIVE-5] A conta R é a quarta instância, e a única que pode operar em corretora: sobe com
 # `CORRETORA_HABILITADA=1` e com a chave da Binance num arquivo que só a unit dela lê
 # (`deploy/cripto-bot-r.service`). Chega ao painel pelo mesmo repasse das contas de teste, em
 # `/testeR/...` -- o nome da rota é o do mecanismo, não o da conta: ela não é teste.
 REAL_URL = (os.environ.get("REAL_URL") or "http://127.0.0.1:8003").rstrip("/")
-CONTAS_TESTE = ("B", "C", "D", "R")
+CONTAS_TESTE = ("B", "C", "D", "E", "R")
 ROTULO_CONTA = {"R": "Conta real"}
 HEALTH_PUBLICOS = ("/health",) + tuple(f"/teste{c}/health" for c in CONTAS_TESTE)
 MARCA_CONTA = ".conta"          # arquivo na pasta do banco: diz de qual conta a pasta é
@@ -285,7 +289,7 @@ MARCA_CONTA = ".conta"          # arquivo na pasta do banco: diz de qual conta a
 def _url_teste(conta):
     """Endereço da instância de teste. Lido na chamada, não no import: é o que deixa o teste
     apontar a conta para um servidor falso sem reimportar o módulo."""
-    return {"B": TESTEB_URL, "C": TESTEC_URL, "D": TESTED_URL, "R": REAL_URL}[conta]
+    return {"B": TESTEB_URL, "C": TESTEC_URL, "D": TESTED_URL, "E": TESTEE_URL, "R": REAL_URL}[conta]
 
 
 def _dona_da_pasta(pasta):
@@ -662,6 +666,9 @@ CONFIG_CATALOGO = {
     "dx_exclusivo":         ("bool",),
     # [SC-1] saída por cascata contra (cascata.py): fecha a perdedora antes do stop
     "sc_modo":              ("enum", cascata.MODOS),
+    # [PE-1] motor de probabilidade (chance.py); a conta de corretora recusa (_validar_cruzado)
+    "pe_modo":              ("enum", chance.MODOS),
+    "pe_compra":            ("enum", chance.COMPRAS),
     # [LIVE-2] conta em corretora (execucao.py). `corretora` é a chave que troca papel por
     # ordem de verdade; o `POST /config` só a aceita na instância habilitada, com o livro vazio
     # (`execucao.trocar_modo`). `trava_total_em` e `corretora_ns` são ESTADO e não estão aqui,
@@ -719,6 +726,18 @@ CONFIG_CATALOGO = {
 # Formato: texto por chave, servido pelo `GET /catalogo`. Chave sem racional aqui é chave sem
 # decisão registrada — e o `None` no catálogo diz isso em vez de inventar uma justificativa.
 CONFIG_RACIONAL = {
+    "pe_modo": (
+        "Nasce OFF em todas. Motor de probabilidade (`chance.py`, pe-v1), pedido do dono em "
+        "31/12/2026: rompimento e DX-1 só propõem; um modelo por lado dá a chance de +2R antes de "
+        "-1R e o valor esperado, e o auto-trader abre só o que tem valor esperado positivo, com o "
+        "risco reduzido em sinal fraco, em queda da banca e por lado. `sombra` só grava a chance. "
+        "Fora da amostra (2023 a 09/2026) a venda aprovada rendeu +0,15R contra -0,09R da "
+        "recusada, mas out-dez/2026 não confirmou e a queda da carteira passou de 40%: não passou "
+        "na régua inteira. Só em conta de papel; a de corretora recusa."),
+    "pe_compra": (
+        "Nasce SOMBRA: o motor grava a chance da compra e não abre. As compras que ele aprovaria "
+        "renderam -0,03R por trade fora da amostra, e o critério escrito antes mandava deixar em "
+        "sombra o lado que falhasse. `abre` libera."),
     "dx_ativo": (
         "Nasce DESLIGADO nas cinco contas. Liga o decisor de exaustão (`exaustao.py`, regra dx-v1, "
         "pedido do dono em 11/12/2026): entra A FAVOR do diário (d1) quando o movimento contrário "
@@ -1168,6 +1187,14 @@ def _validar_cruzado(aceitos):
     propósito (`tests/test_sizing.py` trava isso, para o erro não virar 1x calado), então o
     "TETO de alavancagem" do painel deixava de ser teto. Recusar aqui fecha o caso sem mexer
     naquela decisão. O valor que não veio no corpo é o que está gravado."""
+    if ({"pe_modo", "corretora"} & aceitos.keys()):        # [PE-1] só em conta de papel
+        try:
+            final = {**db.get_config(), **aceitos}
+        except Exception:
+            final = dict(aceitos)
+        fora = str(final.get("corretora") or "papel") != "papel" or execucao.habilitada()
+        if str(final.get("pe_modo") or "off") != "off" and fora:
+            return ["'pe_modo': o motor de probabilidade só roda em conta de papel"]
     if not {"auto_lev_min", "auto_lev_max"} & aceitos.keys():
         return []
     try:
@@ -1334,6 +1361,10 @@ def _repassar_d(metodo, caminho, query, corpo, auth, ctype):
     return _repassar("D", metodo, caminho, query, corpo, auth, ctype)
 
 
+def _repassar_e(metodo, caminho, query, corpo, auth, ctype):
+    return _repassar("E", metodo, caminho, query, corpo, auth, ctype)
+
+
 def _repassar_r(metodo, caminho, query, corpo, auth, ctype):
     return _repassar("R", metodo, caminho, query, corpo, auth, ctype)
 
@@ -1372,6 +1403,11 @@ async def teste_c(caminho: str, request: Request):
 @app.api_route("/testeD/{caminho:path}", methods=["GET", "POST"])
 async def teste_d(caminho: str, request: Request):
     return await _rota_teste("D", _repassar_d, caminho, request)
+
+
+@app.api_route("/testeE/{caminho:path}", methods=["GET", "POST"])
+async def teste_e(caminho: str, request: Request):
+    return await _rota_teste("E", _repassar_e, caminho, request)
 
 
 @app.api_route("/testeR/{caminho:path}", methods=["GET", "POST"])
@@ -1946,7 +1982,7 @@ MOTOR_RECENTES = 60
 MOTOR_DIAS = 7
 MOTOR_CONFIG = (
     "timeframes", "min_conviccao", "adx_min", "min_fatores", "exigir_fluxo", "reversao_ativa",
-    "adx_max_rev", "dx_ativo", "dx_exclusivo", "auto_trade", "auto_conviccao_min",
+    "adx_max_rev", "dx_ativo", "dx_exclusivo", "pe_modo", "pe_compra", "auto_trade", "auto_conviccao_min",
     "auto_freshness_min", "auto_cooldown_min", "auto_max_posicoes", "exposicao_max",
     "auto_nota_modo", "tendencia_filtro", "risco_por_trade", "auto_lev_modo", "alavancagem_padrao",
     "auto_lev_max", "auto_max_valor_frac", "risco_aberto_max", "limite_perda_dia", "exec_modo",

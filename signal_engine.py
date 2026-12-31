@@ -28,6 +28,7 @@ import dvol
 import execucao
 import exaustao
 import liquidacoes
+import chance
 import nota
 import tendencia
 import termometro
@@ -674,14 +675,15 @@ def _gravar(con, ts, s, ativo, tf, status, rejeicao):
         atr_rel = None
     con.execute("INSERT INTO sinais(ts,ativo,tf,tipo,direcao,conviccao,motivos,preco,stop_sugerido,"
                 "status,vela_ms,fluxo_comprador,rejeicao,rsi_d1,ret7_d1,atr_rel,parede_4h,dvol_pct,ret1_d1,vol_rel,"
-                "nota,fase_d1,marcas_d1,fg,primaria,funding30,z_sardinha,z_baleia,dx) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "nota,fase_d1,marcas_d1,fg,primaria,funding30,z_sardinha,z_baleia,dx,pe_e,pe_alvo,pe_stop,pe_versao) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (ts, ativo, tf, s["tipo"], s["direcao"], s["conviccao"], s["motivos"],
                  s["preco"], s["stop_sugerido"], status, s.get("vela_ms"),
                  s.get("fluxo_comprador"), rejeicao, s.get("rsi_d1"), s.get("ret7_d1"), atr_rel,
                  s.get("parede_4h"), s.get("dvol_pct"), s.get("ret1_d1"), s.get("vol_rel"),
                  s.get("nota"), s.get("fase_d1"), s.get("marcas_d1"), s.get("fg"), s.get("primaria"),
-                 s.get("funding30"), s.get("z_sardinha"), s.get("z_baleia"), s.get("dx")))
+                 s.get("funding30"), s.get("z_sardinha"), s.get("z_baleia"), s.get("dx"),
+                 s.get("pe_e"), s.get("pe_alvo"), s.get("pe_stop"), s.get("pe_versao")))
 
 
 def _desfecho(sinal, velas):
@@ -861,6 +863,7 @@ def _varrer():
                 _anotar_volume(s, a)                     # [VR-1] anota; não filtra
                 _anotar_mercado(s, a)                    # [MKT-1] anota; não filtra
                 nota.anotar(s)                           # [NT-1] anota; não filtra
+                chance.anotar(s, a, tf, cfg, ativos)     # [PE-1] depois das outras: lê todas
                 with db.conectar() as con:
                     if not _repetido(con, s, a, tf, "novo", ts):
                         _gravar(con, ts, s, a, tf, "novo", None)
@@ -903,6 +906,11 @@ def _varrer_exaustao(cfg, ativos, tfs, ts):
             _anotar_diario(s, a)
             _anotar_virada(s, a)
             _anotar_mercado(s, a)
+            if chance.modo(cfg) != "off":                # [PE-1] as três que o DX-1 não gravava
+                _anotar_parede(s, a)
+                _anotar_dvol(s)
+                _anotar_volume(s, a)
+                chance.anotar(s, a, tf, cfg, ativos)
             status = s.pop("status")
             with db.conectar() as con:
                 if not _repetido(con, s, a, tf, status, ts):

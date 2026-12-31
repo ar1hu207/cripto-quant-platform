@@ -54,6 +54,7 @@ de propósito — não conserte esses imports (`legado/README.md`).
 | `simulador.executar` | **[EX-1] ponto único de entrada**: despacha por `exec_modo`. `abrir()` (mercado) segue intacto ao lado |
 | `corretora.py` | **[LIVE-1]** adapter da Binance USDⓈ-M (demo e real): ids nossos, teto por ordem, `dry_run`, recusa chave que saca |
 | `execucao.py` | **[LIVE-3]** a conta que opera em corretora: entrada com stop LÁ, reconciliação, pânico. No papel nenhuma linha roda |
+| `chance.py` | **[PE-1]** motor de probabilidade: chance e valor esperado por sinal, um modelo por lado. Só papel (conta E); desligado por padrão |
 | `dca.py` | acumulação periódica, sem alavancagem, banca conceitualmente separada |
 | `alertas.py` | Telegram **opcional**: sem token na config é no-op |
 | `push.py` | notificação nativa no celular (Web Push, `[PUSH-1]`): sem `VAPID_*` no `.env` é no-op; envia em thread própria, nunca no caminho do dinheiro |

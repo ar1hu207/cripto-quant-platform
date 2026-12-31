@@ -21,6 +21,7 @@ import math
 
 import pandas as pd
 
+import chance
 import db
 import simulador
 import tendencia
@@ -480,6 +481,24 @@ def auto_executar(saidas=None):
             res["ordem"] = "conviccao (candidato sem nota)"
 
     modo_tend = str(cfg.get("tendencia_filtro", "off") or "off").strip().lower()
+    # [PE-1] Motor de probabilidade: a fila passa a ser de quem tem valor esperado positivo, o maior
+    # primeiro, venha do rompimento ou do DX-1 (por isso nem `dx_exclusivo` nem o corte de convicção
+    # valem aqui: a nota do setup é uma das leituras do modelo, não um portão). As guardas seguem
+    # todas: trava do dia, vagas, tetos, cooldown, fluxo e o d1, que aqui é obrigatório porque o
+    # modelo só treinou a favor dele. O risco de cada entrada só ENCOLHE a partir do configurado.
+    pe = chance.modo(cfg) == "ativo"
+    if pe:
+        cands = [s for s in novos
+                 if s.get("pe_e") is not None and s["pe_e"] > 0 and s.get("pe_versao") == chance.VERSAO
+                 and chance.lado_abre(cfg, s["direcao"])
+                 and s["ativo"] not in ativos_abertos and s["ativo"] not in em_cooldown and fresco(s)
+                 and not (exige_fluxo and not _fluxo_checado(s))]
+        cands.sort(key=lambda s: (-s["pe_e"], -ts_val(s)))
+        res["ordem"] = "valor esperado"
+        modo_tend = "d1"
+        pe_queda = chance.queda_da_banca()
+        pe_freio, pe_lados = chance.freio(pe_queda), chance.risco_por_lado(abertas)
+        res["pe"] = {"queda": round(pe_queda, 4), "freio": pe_freio, "teto_lado": []}
     res["contra_tendencia"] = []
     # [RAJ-1] Teto de rajada: no máximo `auto_rajada_max` entradas do MESMO lado dentro de
     # `auto_rajada_janela_min` minutos. 0 = desligado, e é como nasce.
@@ -567,8 +586,9 @@ def auto_executar(saidas=None):
         # alavancagem fica a do trade inteiro, de propósito: é o mesmo trade com menos
         # dinheiro, e a geometria stop/liquidação que o `_cap_geometrico` garantiu não muda.
         frac_ag = _fracao_agitacao(cfg, s)
-        valor = _tamanho(banca, risco_frac * frac_ag * frac_est, lev, s["preco"], s["stop_sugerido"], max_frac,
-                         ativo=s["ativo"])
+        frac_pe = pe_freio * chance.peso(s["pe_e"]) if pe else 1.0        # [PE-1] sempre <= 1
+        valor = _tamanho(banca, risco_frac * frac_ag * frac_est * frac_pe, lev, s["preco"],
+                         s["stop_sugerido"], max_frac, ativo=s["ativo"])
         if valor <= 0:                                    # banca não comporta: pula
             continue
         # TRUNCA, não arredonda: `round(budget, 2)` subia até meio centavo ACIMA do orçamento, o
@@ -577,6 +597,12 @@ def auto_executar(saidas=None):
         valor = min(valor, math.floor(budget * 100) / 100)   # não passa do teto de margem restante
         if valor < min_valor:
             break
+        # [PE-1] Moedas do mesmo lado são quase a mesma aposta: o risco somado delas tem teto. O
+        # sinal barrado segue 'novo' e a vaga anda, para o outro lado poder entrar.
+        risco_pe = simulador._risco_posicao(valor, lev, s["preco"], s["stop_sugerido"]) if pe else 0.0
+        if pe and pe_lados.get(lado_s, 0.0) + risco_pe > banca * chance.TETO_LADO + 1e-6:
+            res["pe"]["teto_lado"].append(s["ativo"])
+            continue
         try:
             # [EX-1] O bot tambem passa pelo `executar`: com `exec_modo=post_only` ele COLOCA a
             # ordem e segue. O slot e o budget sao consumidos aqui do mesmo jeito -- a ordem ja
@@ -594,6 +620,10 @@ def auto_executar(saidas=None):
             vistos.add(s["ativo"])
             slots -= 1
             budget -= valor
+            if pe:
+                pe_lados[lado_s] = pe_lados.get(lado_s, 0.0) + risco_pe
+                log(f"[PE-1] {s['ativo']} {s['direcao']}: alvo {s['pe_alvo']:.0%}, stop {s['pe_stop']:.0%}, "
+                    f"E {s['pe_e']:+.2f}R, risco x{frac_pe:g}")
             if rajada is not None:                        # [RAJ-1] a entrada deste ciclo já conta
                 rajada[lado_s] = rajada.get(lado_s, 0) + 1
             if frac_ag < 1.0:                             # [AG-2] fica escrito: não age em silêncio

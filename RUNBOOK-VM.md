@@ -244,6 +244,24 @@ derruba o serviço no boot, com `status=226/NAMESPACE` ou parecido no journal). 
 `sudo systemctl revert cripto-bot-r`, reinstalar a unit do checkout de root, e só depois o
 drop-in.
 
+### 0.2 A conta E (papel): motor de probabilidade `[PE-1]`
+
+Instalação no topo de `deploy/cripto-bot-e.service`. Nasce parada; a config é a da A com estas trocas
+(`POST /testeE/config`), que são as do critério escrito antes da medida:
+
+| chave | valor | | chave | valor |
+|---|---|---|---|---|
+| `pe_modo` | `ativo` | | `risco_por_trade` | `0.01` |
+| `pe_compra` | `sombra` | | `risco_aberto_max` | `0.05` |
+| `dx_ativo` | `1` | | `limite_perda_dia` | `0.03` |
+| `dx_exclusivo` | `0` | | `auto_max_posicoes` | `8` |
+| `sc_modo` | `off` | | `timeframes` | `30m,1h` |
+
+`sc_modo=off` porque a saída por cascata não estava na medida. Por fora da config, em `chance.py`: meio
+risco com E abaixo de 0,15R, 3% por lado, metade do risco a 10% de queda da banca e um quarto a 20%.
+
+Conferir: `SELECT tipo, direcao, COUNT(*), AVG(pe_e) FROM sinais WHERE pe_versao='pe-v1' GROUP BY 1, 2`.
+
 ## 1. Fatos
 
 | | |
