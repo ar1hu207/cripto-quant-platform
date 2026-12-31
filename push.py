@@ -521,7 +521,7 @@ def money(v):
 
 _MOTIVOS = {"manual": "fechada por você", "stop": "bateu o stop",
             "trailing": "saiu pelo trailing", "liquidacao": "liquidada",
-            "panico": "fechada no pânico", "auto-saida": "saída automática do Apollo"}
+            "panico": "fechada no pânico", "parada-queda": "fechada pela parada de queda", "auto-saida": "saída automática do Apollo"}
 
 
 def motivo(m):

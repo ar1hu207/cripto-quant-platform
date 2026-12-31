@@ -201,6 +201,11 @@ CREATE TABLE IF NOT EXISTS liquidacoes(
   bloco_ms INTEGER, simbolo TEXT, lado TEXT, usd REAL, n INTEGER,
   PRIMARY KEY(bloco_ms, simbolo, lado));
 
+-- [PQ-1] O maior patrimonio visto pela parada de queda. Tabela e nao config: o pico sobe muitas
+-- vezes por dia, e cada subida viraria uma linha na `config_auditoria`. `desde` = a partir de
+-- quando esse pico foi medido; `liberada_em` = o ultimo `parada LIBERAR`.
+CREATE TABLE IF NOT EXISTS parada_pico(id INTEGER PRIMARY KEY, pico REAL, desde TEXT, liberada_em TEXT);
+
 -- [SC-1] Cada disparo da saida por cascata contra (`cascata.py`), no modo `ativo` (a posicao foi
 -- fechada) ou `sombra` (so a primeira leitura que disparou, sem tocar na posicao). E o registro
 -- que mede a regra depois: o preco do disparo contra onde o stop fixo teria fechado.
@@ -417,6 +422,11 @@ CONFIG_PADRAO = {
     # protege a conta. 0 = desligado (so e aceito assim fora do modo `binance`).
     "perda_total_max": "0",
     "trava_total_em": "",                # estado: quando a trava total disparou e com que teto
+    # [PQ-1] Parada de queda (`parada.py`): fracao abaixo do pico em que a conta desliga o robo e
+    # FECHA tudo. 0 = desligada. `parada_queda_em` e estado; quem solta e so a linha de comando.
+    "parada_queda": "0",
+    "parada_queda_desde": "2026-12-31",  # o pico conta desta data em diante; vazio = a curva toda
+    "parada_queda_em": "",               # estado: "ts|pico|patrimonio|fechando ou fechada"
     "corretora_ns": "",                  # estado: prefixo dos ids de ordem deste banco
     # Posicao que existe na corretora e nao no livro e ADOTADA, e ganha um stop a esta distancia
     # do preco de entrada (fracao). Nao ha sinal de onde tirar o stop dela.

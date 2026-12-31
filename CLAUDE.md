@@ -55,6 +55,7 @@ de propósito — não conserte esses imports (`legado/README.md`).
 | `corretora.py` | **[LIVE-1]** adapter da Binance USDⓈ-M (demo e real): ids nossos, teto por ordem, `dry_run`, recusa chave que saca |
 | `execucao.py` | **[LIVE-3]** a conta que opera em corretora: entrada com stop LÁ, reconciliação, pânico. No papel nenhuma linha roda |
 | `chance.py` | **[PE-1]** motor de probabilidade: chance e valor esperado por sinal, um modelo por lado. Só papel (conta E); desligado por padrão |
+| `parada.py` | **[PQ-1]** parada de queda: fecha tudo a X% do pico. Nasce desligada |
 | `dca.py` | acumulação periódica, sem alavancagem, banca conceitualmente separada |
 | `alertas.py` | Telegram **opcional**: sem token na config é no-op |
 | `push.py` | notificação nativa no celular (Web Push, `[PUSH-1]`): sem `VAPID_*` no `.env` é no-op; envia em thread própria, nunca no caminho do dinheiro |
@@ -101,6 +102,9 @@ portões e **para** (§9.8 do plano). O que está em produção hoje:
   recusa por teto não pode consumir o sinal. Não inverta essa ordem.
 - **Marcação por posição** (`P1-1`): o try/except do ciclo é **por posição**, nunca em volta do
   `for`. Em volta do `for` "funciona" e deixa toda posição após a primeira falha sem stop.
+- **Parada de queda** (`[PQ-1]`, `parada.py`; chave `parada_queda`, nasce 0): é a única trava que
+  FECHA posição. Em vigor, nada abre (nem à mão), e só solta com `python -m execucao parada LIBERAR`
+  no servidor, que não religa o robô. Nenhuma rota HTTP a solta, nem o `/reset`. Não crie atalho.
 - **Pânico mata a fonte primeiro** (`P1-7`): `/panico` grava `auto_trade=0` **antes** de fechar.
 - **[EX-1] Execução post-only — três regras que não se afrouxam.** A feature nasce desligada
   (`exec_modo=mercado`); ligada, o sinal vira uma **ordem que descansa** em vez de posição.

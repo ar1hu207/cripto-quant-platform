@@ -1796,7 +1796,7 @@ def _conferir_saldo(c, saldo, cfg, ajustar=True):
 
 # ------------------------------------------------------------------------------ pânico e troca
 
-def panico(batida=None):
+def panico(batida=None, motivo="panico"):
     """A metade do `/panico` que mora na corretora. O `auto_trade` já foi desligado por quem
     chama ([P1-7]). Cancela as entradas pendentes LÁ, fecha a mercado tudo o que o livro tem,
     e por fim varre a conta: qualquer posição que sobrar é fechada, qualquer ordem nossa é
@@ -1805,7 +1805,9 @@ def panico(batida=None):
 
     `batida` é chamada a cada item: o worker fica parado no `_lock` enquanto o pânico corre, e
     é ele quem alimenta o watchdog do systemd. Sem a batida, um pânico longo com a rede ruim
-    passava dos 300 s e o systemd matava o processo no meio dele (revisão de 26/11)."""
+    passava dos 300 s e o systemd matava o processo no meio dele (revisão de 26/11).
+
+    `motivo` é o que fica no trade: a parada de queda ([PQ-1]) fecha por aqui com o dela."""
     bate = batida or (lambda: None)
     c = obter()
     res = {"fechadas": 0, "pnl": 0.0, "ordens_canceladas": 0, "falhas": [], "varridas": []}
@@ -1815,7 +1817,7 @@ def panico(batida=None):
         for o in pend:
             bate()
             try:
-                _cancelar_entrada(c, o, "panico")
+                _cancelar_entrada(c, o, motivo)
                 res["ordens_canceladas"] += 1
             except Exception as e:
                 res["falhas"].append({"ordem": o["id"], "ativo": o["ativo"],
@@ -1826,7 +1828,7 @@ def panico(batida=None):
         for p in abertas:
             bate()
             try:
-                pnl = fechar(p, "panico")
+                pnl = fechar(p, motivo)
                 if pnl is not None:
                     res["pnl"] += pnl
                     res["fechadas"] += 1
@@ -2003,6 +2005,7 @@ def trocar_modo(novo, cfg=None):
     with db.conectar() as con:
         con.execute("UPDATE banca SET inicial=?, atual=? WHERE id=1", (banca, banca))
         con.execute("DELETE FROM equity")
+        con.execute("DELETE FROM parada_pico")      # [PQ-1] o pico era o da banca de antes
     _cache.update(chave=None, obj=None)
     _reconciliado["mono"] = None
     log(f"corretora: {modo(vigente)} -> {novo}; banca do livro {banca:.2f} USDT "
@@ -2044,7 +2047,9 @@ def _carregar_env(caminhos):
 # O que o `config-de` NÃO copia de outra conta: estado, o que liga o bot ou a corretora, e o que
 # é desta conta (banca, teto de perda, canal de alerta, que voltaria mascarado de qualquer jeito).
 _NAO_COPIA = ("auto_trade", "corretora", "corretora_dry_run", "corretora_nocional_max",
-              "banca_alocada", "perda_total_max", "telegram_token", "telegram_chat_id")
+              "banca_alocada", "perda_total_max", "parada_queda",
+              "parada_queda_desde", "telegram_token",
+              "telegram_chat_id")
 
 def _imprimir_limites(cfg):
     """Tudo o que limita o dinheiro ([LIVE-12]: imprimia 10 chaves e deixava de fora
@@ -2126,6 +2131,24 @@ def _cli(argv):
             return 1
         _imprimir_limites(cfg)
         return 0
+    if argv[:1] == ["parada"]:
+        # [PQ-1] O único caminho que solta a parada de queda, em qualquer conta. Não religa o robô.
+        import parada
+        if argv[1:] == ["LIBERAR"]:
+            try:
+                pico = parada.liberar()
+            except ValueError as e:
+                print(f"recusado: {e}")
+                return 1
+            print(f"parada liberada; o pico recomeça em {pico:.2f}. auto_trade segue "
+                  f"{db.get_config().get('auto_trade')}: religar é outro passo, seu")
+            return 0
+        if argv[1:]:
+            print("uso: parada (mostra) | parada LIBERAR (solta; não religa o robô)")
+            return 2
+        print(json.dumps(parada.estado() or "parada de queda desligada (parada_queda=0)",
+                         ensure_ascii=False))
+        return 0
     if argv[:1] == ["reset"]:
         # O `/reset` de quem está no servidor (a escada, degrau 3), com as mesmas recusas: em
         # corretora não reseta, e banco que já operou dinheiro não reseta nunca.
@@ -2141,7 +2164,7 @@ def _cli(argv):
         print(f"livro zerado (banco {db.DB})")
         return 0
     if len(argv) != 1 or argv[0] not in ("estado", "panico"):
-        print("uso: python -m execucao estado | panico | reset RESET | config chave=valor ... | "
+        print("uso: python -m execucao estado | panico | parada [LIBERAR] | reset RESET | config chave=valor ... | "
               "config-de banco.db|arquivo.json [chave=valor ...]")
         return 2
     if argv[0] == "panico":
