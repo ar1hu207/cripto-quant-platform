@@ -4,8 +4,8 @@
    Contratos herdados do painel clássico (aposentado em 2026-11-28), mantidos IGUAIS de propósito para quem já
    tem o app instalado não ser deslogado nem trocar de banca sem perceber:
    - credencial em localStorage 'cbAuth' ("Basic ..."), header Authorization em toda requisição;
-   - conta em localStorage 'cbConta' ('A' | 'B' | 'C' | 'D' | 'R'); B, C, D e R são outras instâncias, expostas em
-     /testeB/..., /testeC/..., /testeD/... e /testeR/... [AB-1, AB-2, AB-3, LIVE-5], então trocar de conta é trocar o
+   - conta em localStorage 'cbConta' ('A' | 'B' | 'C' | 'D' | 'E' | 'R'); B, C, D, E e R são outras instâncias, expostas em
+     /testeB/..., /testeC/..., /testeD/..., /testeE/... e /testeR/... [AB-1, AB-2, AB-3, LIVE-5], então trocar de conta é trocar o
      prefixo de TODAS as rotas;
    - 401 nunca insiste com a mesma credencial (15 senhas erradas bloqueiam o IP): para o poll, descarta,
      abre o gate uma vez só (single-flight) e religa quando a credencial nova passa;
@@ -34,6 +34,8 @@
     C: { nome: 'Conta C', papel: 'A sem TP2 e TP3', rota: '/testeC' },
     /* [AB-3] filtro d1 + saída da C + tamanho da B: a melhor peça de cada uma, juntas */
     D: { nome: 'Conta D', papel: 'd1 + saída C + tamanho B', rota: '/testeD' },
+    /* [PE-1] só o motor de probabilidade (chance.py) */
+    E: { nome: 'Conta E', papel: 'motor de probabilidade', rota: '/testeE' },
     /* [LIVE-6] A instância que pode operar em corretora (deploy/cripto-bot-r.service). O nome é o da
        conta; o que ela É agora (papel, demo ou dinheiro real) quem diz é o backend: ver modo(). */
     R: { nome: 'Conta real', papel: 'Binance Futures', rota: '/testeR' }

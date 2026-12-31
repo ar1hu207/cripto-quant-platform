@@ -395,6 +395,10 @@ CONFIG_PADRAO = {
     # esta sendo varrida por liquidacao do lado dela. off | sombra | ativo. Nasce off nas cinco;
     # o dono pediu `ativo` na conta A em 11/12. Na conta em corretora so liga no servidor.
     "sc_modo": "off",
+    # [PE-1] Motor de probabilidade (`chance.py`): off | sombra (so grava a chance) | ativo (o
+    # auto-trader abre pelo valor esperado). `pe_compra`: sombra | abre. So em conta de papel.
+    "pe_modo": "off",
+    "pe_compra": "sombra",
     # [LIVE-2] Onde as ordens sao EXECUTADAS. Nasce "papel": o comportamento de sempre, e nada
     # muda ate o dono trocar. "demo" = Binance Demo Trading (ordens de verdade, dinheiro
     # ficticio); "binance" = dinheiro real. Fora do papel o livro (este banco) passa a ser a
@@ -574,7 +578,10 @@ def _migrar(c):
                             ("fg", "INTEGER"), ("primaria", "TEXT"),      # [MKT-1] leitura de
                             ("funding30", "REAL"), ("z_sardinha", "REAL"),  # mercado
                             ("z_baleia", "REAL"),
-                            ("dx", "TEXT")],                              # [DX-1] pecas do decisor, JSON
+                            ("dx", "TEXT"),
+                            # [PE-1] valor esperado em R e as chances de alvo e de stop
+                            ("pe_e", "REAL"), ("pe_alvo", "REAL"), ("pe_stop", "REAL"),
+                            ("pe_versao", "TEXT")],                              # [DX-1] pecas do decisor, JSON
                  "posicoes": [("conviccao", "REAL"), ("sinal_id", "INTEGER"),
                               ("taxa_entrada", "REAL"),
                               ("stop_abertura", "REAL"), ("risco_abertura", "REAL"),
