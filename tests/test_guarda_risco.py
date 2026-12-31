@@ -803,3 +803,77 @@ def test_n13_o_gatilho_em_R_e_o_risco_da_posicao_e_nao_um_ROE_fixo(lev, sd):
     # e o gatilho novo e, por identidade, o risco-ate-o-stop em fracao da margem
     assert simulador._risco_posicao(100.0, lev, 100.0, 100.0 * (1 - sd)) / 100.0 == \
         pytest.approx(min(roe_arma_novo, 1.0))
+
+
+# ---------------------------------------------------------------- [TB-1] a base da trava
+
+def _banca(v):
+    with db.conectar() as c:
+        c.execute("UPDATE banca SET atual=? WHERE id=1", (v,))
+
+
+def _madrugada(fechamento, abertura):
+    """Servidor desliga ontem as 19h com `fechamento` e volta hoje as 07h37 com `abertura`."""
+    semear_equity(ONTEM + " 07:40:00", 5000.0)          # o topo de ontem nao e o fechamento
+    semear_equity(ONTEM + " 18:59:50", fechamento)
+    _equity_do_dia(abertura, "07:37:16")
+    _banca(abertura)
+
+
+def test_perda_da_madrugada_nao_conta_com_a_chave_desligada(banco):
+    assert db.CONFIG_PADRAO["trava_base"] == "abertura"
+    _madrugada(1000.0, 940.0)
+    g = simulador.guarda_risco()
+    assert (g["pnl_dia"], g["trava_dia"]) == (0.0, False)
+
+
+def test_perda_da_madrugada_trava_com_base_no_fechamento(banco):
+    db.set_config("trava_base", "fechamento")
+    _madrugada(1000.0, 940.0)
+    g = simulador.guarda_risco()
+    assert (g["pnl_dia"], g["limite_rs"], g["trava_dia"]) == (-60.0, 50.0, True)
+    assert db.get_config()["trava_dia_em"] == HOJE
+    sid = semear_sinal()
+    with pytest.raises(ValueError, match="trava"):      # e nao abre de verdade
+        simulador.abrir(sid, 50.0, 2)
+
+
+def test_perda_da_madrugada_soma_com_a_do_dia(banco):
+    db.set_config("trava_base", "fechamento")
+    _madrugada(1000.0, 970.0)
+    assert simulador.guarda_risco()["trava_dia"] is False
+    _banca(949.0)                                       # -2,2% no dia, -5,1% desde o fechamento
+    assert simulador.guarda_risco()["trava_dia"] is True
+
+
+def test_noite_de_lucro_nao_afrouxa(banco):
+    """Contando so do fechamento, 1100 -> 1040 seriam +40 no dia; da abertura, -5,45%."""
+    db.set_config("trava_base", "fechamento")
+    _madrugada(1000.0, 1100.0)
+    _banca(1040.0)
+    g = simulador.guarda_risco()
+    assert (g["pnl_dia"], g["trava_dia"]) == (-60.0, True)
+
+
+def test_base_no_fechamento_nao_sobe_o_teto_de_risco_aberto(banco):
+    _madrugada(1000.0, 970.0)
+    antes = simulador.guarda_risco()["risco_aberto_max_rs"]
+    db.set_config("trava_base", "fechamento")
+    assert simulador.guarda_risco()["risco_aberto_max_rs"] == antes == 97.0
+
+
+def test_base_no_fechamento_antes_da_primeira_leitura_e_sem_historico(banco):
+    db.set_config("trava_base", "fechamento")
+    assert simulador.guarda_risco()["pnl_dia"] == 0.0            # banco novo: nada antes de hoje
+    semear_equity(ONTEM + " 18:59:50", 1100.0)
+    assert simulador.guarda_risco()["trava_dia"] is True         # 1000 de banca, ainda sem leitura
+
+
+def test_painel_da_conta_do_dinheiro_nao_solta_a_base(banco, monkeypatch):
+    import api
+    import execucao
+    monkeypatch.setattr(execucao, "habilitada", lambda: True)
+    solta, aperta = {"trava_base": "abertura"}, {"trava_base": "fechamento"}
+    assert api._so_aperta(solta, {**db.CONFIG_PADRAO, **aperta})
+    assert not api._so_aperta(solta, {**db.CONFIG_PADRAO, **aperta}, local=True)
+    assert not api._so_aperta(aperta, dict(db.CONFIG_PADRAO))

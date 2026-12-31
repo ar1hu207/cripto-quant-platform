@@ -177,6 +177,9 @@ Três tetos e uma geometria, avaliados em pontos diferentes de propósito.
 | **Teto de margem** | `simulador.py:232-237` | soma de `valor_reais` vs. `banca × exposicao_max` |
 | **Geometria stop×liquidação** (`P1-12`) | `simulador.py:195-215` | a liquidação vem **antes** do stop? |
 
+Com `trava_base=fechamento` (`[TB-1]`, nasce `abertura`) o baseline é o último snapshot de antes de hoje,
+quando ele é maior que o primeiro do dia: a perda com o servidor desligado passa a contar.
+
 **A trava diária compara equity, não P&L realizado** (`simulador.py:150-158`): o baseline é o
 **primeiro** snapshot de `equity` do dia corrente (`ORDER BY rowid ASC LIMIT 1`), e o corrente é
 `banca.atual + SUM(pnl)` das abertas. Por isso um dia pode fechar com trades realizados positivos e

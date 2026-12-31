@@ -95,7 +95,8 @@ portões e **para** (§9.8 do plano). O que está em produção hoje:
 - **Trava diária** (sticky): compara o equity de agora com o do **início do dia** — não com o
   P&L realizado. Dia pode fechar com trades positivos e a trava disparada (22/08: +34,68
   realizados, trava por −80,34 de equity). Não solta no mesmo dia, solta na virada. Limpar
-  `trava_dia_em` à mão = relaxar invariante.
+  `trava_dia_em` à mão = relaxar invariante. Com `trava_base=fechamento` (`[TB-1]`, nasce
+  `abertura`) a base é o último equity de antes de hoje, se maior: só aperta.
 - **Claim atômico do sinal** (`P1-6`): `UPDATE ... WHERE status='novo'` com rowcount na mesma
   transação do INSERT. Os tetos de risco e margem levantam **antes** do claim, de propósito —
   recusa por teto não pode consumir o sinal. Não inverta essa ordem.

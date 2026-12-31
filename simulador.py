@@ -232,7 +232,7 @@ def _risco_posicao(valor_reais, alavancagem, entrada, stop, direcao=None):
 
 def guarda_risco():
     """Proteção de drawdown. (1) Trava diária: bloqueia novos trades se a perda do DIA
-    (variação do equity vs INÍCIO DO DIA) bater o limite. (2) Teto de risco aberto: limita
+    (variação do equity vs INÍCIO DO DIA, ou o fechamento anterior: `trava_base`) bater o limite. (2) Teto de risco aberto: limita
     a soma do risco-até-o-stop das posições abertas. É o 'único alfa garantido'."""
     cfg = db.get_config()
     lim = _cfg_float(cfg, "limite_perda_dia", 0.05)
@@ -254,10 +254,20 @@ def guarda_risco():
                                 "WHERE substr(fechado_em,1,10)=?", (hoje,)).fetchone()[0] or 0
         eqrow = con.execute("SELECT equity_total FROM equity WHERE substr(ts,1,10)=? "
                             "ORDER BY rowid ASC LIMIT 1", (hoje,)).fetchone()
+        ant = None
+        if str(cfg.get("trava_base", "abertura")).strip().lower() == "fechamento":
+            ant = con.execute("SELECT equity_total FROM equity WHERE ts<? "
+                              "ORDER BY ts DESC LIMIT 1", (hoje,)).fetchone()
     equity_atual = banca["atual"] + unreal
     equity_inicio = eqrow["equity_total"] if eqrow else equity_atual    # baseline do dia (vs início do dia)
-    pnl_dia = equity_atual - equity_inicio
-    limite_rs = equity_inicio * lim
+    # [TB-1] `trava_base=fechamento`: a trava conta do último patrimônio gravado ANTES de hoje. Com
+    # o servidor desligado à noite, a primeira leitura do dia já nasce com a perda da madrugada
+    # dentro, e ela não contava para o limite. Vale o MAIOR dos dois, para a chave só apertar: numa
+    # noite de lucro o fechamento é menor, e usá-lo deixaria perder mais do que hoje. O teto de
+    # risco aberto (abaixo) segue na primeira leitura: com a base maior ele SUBIRIA.
+    base = max(equity_inicio, ant["equity_total"]) if ant else equity_inicio
+    pnl_dia = equity_atual - base
+    limite_rs = base * lim
     risco_aberto = sum(_risco_posicao(p["valor_reais"], p["alavancagem"], p["entrada"], p["stop"], p["direcao"])
                        for p in abertas)
     teto_ab = equity_inicio * lim_ab if lim_ab > 0 else None            # <=0 => sem teto
