@@ -94,7 +94,7 @@
     if (!(await dialogo({ titulo: 'Pânico', corpo: corpo, ok: 'Confirmar pânico', perigo: true }))) return;
     try {
       var r = await A.api('/panico', {});
-      A.toast('Pânico: ' + r.fechadas + (r.fechadas === 1 ? ' posição fechada' : ' posições fechadas') + (r.ordens_canceladas ? ' · ' + r.ordens_canceladas + (r.ordens_canceladas === 1 ? ' ordem cancelada' : ' ordens canceladas') : '') + A.panicoVarridas(r) + ' · P&L ' + F.money(r.pnl) + ' · auto desligado', 'neg');
+      A.toast('Pânico: ' + r.fechadas + (r.fechadas === 1 ? ' posição fechada' : ' posições fechadas') + (r.ordens_canceladas ? ' · ' + r.ordens_canceladas + (r.ordens_canceladas === 1 ? ' ordem cancelada' : ' ordens canceladas') : '') + A.panicoVarridas(r) + ' · P&L ' + F.moneyT(r.pnl) + ' · auto desligado', 'neg');
       A.carregar();
       /* O backend não para na posição que falha ao fechar, e a resposta agora diz QUAIS ficaram.
          Isso não pode ser um toast de 3 s: fica na tela até a pessoa ver. */
@@ -153,6 +153,7 @@
       var P = A.ticket.previa(s, v, l, +box.querySelector('#tk-risco').value), c = P.c;
       var h = '<div class="r"><span>Stop sugerido</span><span>' + F.px(s.stop_sugerido) + ' (' + F.f2(c.sd * 100) + '%)</span></div>' +
         '<div class="r"><span>R efetivo (min stop/liq.)</span><span class="' + (P.liqAntes ? 'warn' : '') + '">' + F.f2(P.sdEf * 100) + '%</span></div>' +
+        (A.modo() === 'papel' ? '' : '<div class="r"><span>Valor do trade</span><span>' + F.brl(v) + '</span></div>') +
         '<div class="r"><span>Nocional</span><span>' + F.brl(P.nocional) + '</span></div>' +
         '<div class="r"><span>Perda no pior caso (c/ taxa)</span><span class="neg">' + F.brl(P.perda) + ' · ' + F.f2(P.perdaPct) + '% da banca' + (P.margemInteira ? ' · margem inteira' : '') + '</span></div>';
       var nOrd = P.nOrd, x = P.expo;
@@ -183,7 +184,7 @@
     try {
       var r = await A.api('/confirmar', { sinal_id: s.id, valor_reais: valorFinal, alavancagem: levFinal });
       if (r && r.ok === false) { A.toast(r.erro, 'neg'); return r; }
-      A.toast(r.tipo === 'ordem' ? 'Ordem post-only colocada: ' + F.par(s.ativo) + ' ' + A.esc(s.direcao) + ' · ' + F.moeda() + ' ' + valorFinal + ' @ ' + levFinal + 'x' : s.direcao + ' ' + F.par(s.ativo) + ' aberto · ' + F.moeda() + ' ' + valorFinal + ' @ ' + levFinal + 'x');
+      A.toast(r.tipo === 'ordem' ? 'Ordem post-only colocada: ' + F.par(s.ativo) + ' ' + A.esc(s.direcao) + ' · ' + F.brlT(valorFinal) + ' @ ' + levFinal + 'x' : s.direcao + ' ' + F.par(s.ativo) + ' aberto · ' + F.brlT(valorFinal) + ' @ ' + levFinal + 'x');
       A.carregar(); return r;
     } catch (err) { A.toast('Erro: ' + A.erroTxt(err), 'neg'); return null; }
     finally { busy = false; }
@@ -197,7 +198,7 @@
   async function fecharPosicao(p) {
     var ok = await dialogo({ titulo: 'Fechar ' + F.par(p.ativo), corpo: '<p>Fecha a posição ' + A.esc(p.direcao) + ' ' + A.esc(p.alavancagem) + 'x a mercado. P&L agora: <b class="' + F.cls(p.pnl) + '">' + F.money(p.pnl) + '</b> (marcado no último ciclo).</p>', ok: 'Fechar a mercado', perigo: true });
     if (!ok) return;
-    try { var r = await A.api('/fechar', { id: p.id }); if (r.ok === false) { A.toast(r.erro, 'neg'); return; } A.toast(r.pnl == null ? 'Posição já estava fechada' : 'Posição fechada · P&L ' + F.money(r.pnl)); A.carregar(); }
+    try { var r = await A.api('/fechar', { id: p.id }); if (r.ok === false) { A.toast(r.erro, 'neg'); return; } A.toast(r.pnl == null ? 'Posição já estava fechada' : 'Posição fechada · P&L ' + F.moneyT(r.pnl)); A.carregar(); }
     catch (err) { A.toast('Erro: ' + A.erroTxt(err), 'neg'); }
   }
   async function stopNaEntrada(p) {

@@ -195,11 +195,11 @@
   function $(id) { return S && S.root.querySelector('#' + id); }
 
   /* ---------- KPIs ---------- */
-  function cur(v, sinal) { var a = Math.abs(v); return (sinal ? (v > 0 ? '+' : v < 0 ? '−' : '') : (v < 0 ? '−' : '')) + '<span class="cur">' + F.moeda() + '</span>' + F.f2(a); }
+  function cur(v, sinal) { return F.cur(v, sinal); }
   function kpis(e) {
     var rg = e.risco || {}, m = e.metricas || {}, eq = e.equity_total, pd = rg.pnl_dia || 0, base = eq - pd;
     A.contar($('pn-eq'), eq, function (v) { return cur(v); });
-    $('pn-eq-s').textContent = 'início do dia ' + F.brl(base) + ' · saldo realizado ' + F.brl(e.banca && e.banca.atual);
+    $('pn-eq-s').innerHTML = 'início do dia ' + F.brl(base) + ' · saldo realizado ' + F.brl(e.banca && e.banca.atual) + (F.cotTxt() ? '<br><span class="cot">' + F.cotTxt() + '</span>' : '');
     var d = $('pn-dia'); d.className = 'kpi-val ' + F.cls(pd);
     /* [dia] O P&L do dia é o do backend (equity agora − 1º retrato do dia, a base da trava). Ele não bate com
        o "hoje" do Dia a dia, que é só o FECHADO, e a tela não dizia por quê: um trade aberto ontem que fecha
@@ -272,7 +272,7 @@
     for (var g = 0; g < 4; g++) {
       var v = lo + (hi - lo) * (g + 0.5) / 4;
       svg.appendChild(svgEl('line', { x1: pad.l, x2: W - pad.r, y1: y(v).toFixed(1), y2: y(v).toFixed(1), 'class': 'grid' }));
-      var t = svgEl('text', { x: pad.l - 8, y: (y(v) + 3.5).toFixed(1), 'class': 'ax', 'text-anchor': 'end' }); t.textContent = (hi - lo) < 20 ? F.f2(v) : F.f0(v); svg.appendChild(t);
+      var t = svgEl('text', { x: pad.l - 8, y: (y(v) + 3.5).toFixed(1), 'class': 'ax', 'text-anchor': 'end', 'data-eixo': v, 'data-faixa': hi - lo }); t.textContent = F.eixo(v, hi - lo); svg.appendChild(t);
     }
     /* marcas em instantes igualmente espaçados; com menos de 2 dias de curva a marca leva a hora */
     var nm = W < 480 ? 3 : 5, curto = dur < 2 * 86400000, usados = {};
@@ -292,7 +292,7 @@
     var hd = svgEl('circle', { r: 4, 'class': 'hd' }); hd.style.opacity = 0;
     [area, eq, halo, end, xh, hd].forEach(function (el) { svg.appendChild(el); });
     S.geo = { x: x, y: y, W: W, pad: pad, n: n, h: h, xh: xh, hd: hd };
-    svg.setAttribute('aria-label', 'Curva de equity de ' + A.ddmm(h[0].ts) + ' a ' + A.ddmm(h[n - 1].ts) + ', de ' + F.brl(vs[0]) + ' a ' + F.brl(vs[n - 1]));
+    svg.setAttribute('aria-label', 'Curva de equity de ' + A.ddmm(h[0].ts) + ' a ' + A.ddmm(h[n - 1].ts) + ', de ' + F.brlT(vs[0]) + ' a ' + F.brlT(vs[n - 1]));
     if (animar && window.gsap && !A.RM) {
       var L = eq.getTotalLength(); eq.style.strokeDasharray = L; eq.style.strokeDashoffset = L;
       gsap.set(area, { opacity: 0 }); gsap.set([end, halo], { opacity: 0 });
@@ -519,7 +519,7 @@
     el.innerHTML = '<div class="ord">' + l.map(function (o) {
       var c = A.ts(o.criada_em), x = A.ts(o.expira_em), tot = c && x ? x - c : 0, pas = c ? Date.now() - c : 0, falta = x ? Math.max(0, Math.round((x - Date.now()) / 60000)) : null;
       return '<div class="ord-item"><div class="ord-top"><span class="mono strong">' + A.esc(F.par(o.ativo)) + '</span><span class="chip ' + (o.direcao === 'LONG' ? 'long' : 'short') + '">' + A.esc(o.direcao) + '</span><span class="px">' + F.px(o.preco_limite) + '</span></div>' +
-        '<div class="ord-meta">descansa há ' + A.idade(o.criada_em) + (falta != null ? ' · expira em ' + falta + ' min' : '') + ' · ' + F.moeda() + ' ' + F.f0(o.valor_reais) + ' · ' + A.esc(o.alavancagem) + 'x</div>' +
+        '<div class="ord-meta">descansa há ' + A.idade(o.criada_em) + (falta != null ? ' · expira em ' + falta + ' min' : '') + ' · ' + F.brl(o.valor_reais) + ' · ' + A.esc(o.alavancagem) + 'x</div>' +
         '<div class="prog" aria-hidden="true"><i style="--w:' + (tot ? Math.min(100, pas / tot * 100) : 0).toFixed(1) + '%"></i></div></div>';
     }).join('') + '<div class="ord-note">ordem que expira não devolve o sinal · maker só na entrada · já conta nos tetos</div></div>';
   }
@@ -616,7 +616,7 @@
     for (var c = 0; c < weeks * 7; c++) {
       var i2 = c - off, x2 = dias[i2];
       if (!x2) { cells += '<span class="dd-c fora" aria-hidden="true"></span>'; continue; }
-      var lab = WD[x2.d.getDay()] + ' ' + A.ddmm(x2.k) + ': ' + (x2.n ? F.money(x2.pnl) + ', ' + x2.n + (x2.n === 1 ? ' trade' : ' trades') : 'sem trade') + (x2.trava ? ', trava disparada' : '');
+      var lab = WD[x2.d.getDay()] + ' ' + A.ddmm(x2.k) + ': ' + (x2.n ? F.moneyT(x2.pnl) + ', ' + x2.n + (x2.n === 1 ? ' trade' : ' trades') : 'sem trade') + (x2.trava ? ', trava disparada' : '');
       cells += '<button type="button" class="dd-c ' + cls(x2) + (x2.trava ? ' trava' : '') + (x2.k === hojeK ? ' today' : '') + '" data-i="' + i2 + '" aria-label="' + lab + '"></button>';
     }
     var cal = '<div></div><div class="dd-months">' + months + '</div><div class="dd-days">' + ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'].map(function (x) { return '<span>' + x + '</span>'; }).join('') + '</div><div class="dd-cells">' + cells + '</div>';
@@ -624,7 +624,7 @@
     var bars = L14.map(function (x, i) {
       var hh = x.pnl === 0 ? 0 : Math.max(3, Math.round(Math.abs(x.pnl) / mx14 * 50));
       var b = x.pnl === 0 ? '' : '<i class="' + (x.pnl > 0 ? 'pos' : 'neg') + '" style="height:' + hh + '%"></i>';
-      return '<div class="dd-b' + (i === L14.length - 1 ? ' today' : '') + '"><span class="v ' + (x.pnl > 0 ? 'pos' : x.pnl < 0 ? 'neg' : 'mute') + '">' + (x.n ? F.money(x.pnl).replace(/R\$\s/, '') : '·') + '</span><div class="t">' + b + '</div><span class="d">' + A.ddmm(x.k) + '</span></div>';
+      return '<div class="dd-b' + (i === L14.length - 1 ? ' today' : '') + '"><span class="v ' + (x.pnl > 0 ? 'pos' : x.pnl < 0 ? 'neg' : 'mute') + '">' + (x.n ? F.num(x.pnl) : '·') + '</span><div class="t">' + b + '</div><span class="d">' + A.ddmm(x.k) + '</span></div>';
     }).join('');
     /* totais: últimas 4 semanas (seg→dom) e os meses do período; mês que começa antes da cobertura é parcial */
     var wk = {}, ord = [];

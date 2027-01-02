@@ -59,6 +59,46 @@
   function modo() { var c = estado && estado.config && estado.config.corretora; return c === 'demo' || c === 'binance' ? c : 'papel'; }
   function moeda() { return modo() === 'papel' ? 'R$' : 'US$'; }
   function n(v) { return typeof v === 'number' && isFinite(v) ? v : 0; }
+  /* [BRL-1] A conta em corretora é LIDA em real, com o dólar pequeno embaixo (pedido do dono, 02/01/2027).
+     Só a leitura: o que vem do backend e o que vai para ele (valor do trade, config) segue em USDT, e nada
+     aqui converte número de formulário. O 'R$' só sai depois de multiplicar pela cotação; sem cotação a tela
+     mostra o dólar sozinho, nunca um real inventado.
+     `brl`, `money` e `cur` devolvem HTML nessa conta; onde só cabe texto (toast, title, aria-label, textContent)
+     é `brlT`/`moneyT`. O valor em dólar fica no elemento, então cotação nova refaz o que já está na tela,
+     inclusive lista desenhada uma vez só. Elementos com nome próprio porque as telas estilizam `small`, `i` e
+     `span` por dentro de quase todo cartão. */
+  var COT_URL = 'https://data-api.binance.vision/api/v3/ticker/price?symbol=USDTBRL', COT_S = 15, cot = null, cotTent = 0;
+  try { cot = JSON.parse(store.get('cbCot')); } catch (e) {}
+  if (!cot || !(cot.v > 0) || !(Date.now() - cot.em < 86400000)) cot = null;
+  var NB = '\u00a0', REAL = 'R$';
+  function sinal(v, f) { return f.indexOf('s') >= 0 && v > 0 ? '+' : v < 0 ? MENOS : ''; }
+  /* f: s = com sinal de mais · c = símbolo em <span class="cur"> · n = sem símbolo (barra estreita) */
+  function escreve(v, simb, f) { return sinal(v, f) + (f.indexOf('n') >= 0 ? '' : f.indexOf('c') >= 0 ? '<span class="cur">' + simb + '</span>' : simb + NB) + f2.format(Math.abs(v)); }
+  function dinDentro(v, f) {
+    if (!cot) return '<apx-brl>' + escreve(v, 'US$', f) + '</apx-brl>';
+    return '<apx-brl>' + escreve(v * cot.v, REAL, f) + '</apx-brl> <apx-usd>' + escreve(v, 'US$', f.replace('c', '')) + '</apx-usd>';
+  }
+  function din(v, f) {
+    v = n(v); if (modo() === 'papel') return escreve(v, REAL, f);
+    return '<apx-din data-v="' + v + '" data-f="' + f + '">' + dinDentro(v, f) + '</apx-din>';
+  }
+  function dinT(v, f) {
+    v = n(v); if (modo() === 'papel') return escreve(v, REAL, f);
+    return cot ? escreve(v * cot.v, REAL, f) + ' (' + escreve(v, 'US$', f) + ')' : escreve(v, 'US$', f);
+  }
+  /* marca do eixo da curva: só o número, na moeda da leitura; centavos quando a faixa inteira é estreita */
+  function eixo(v, faixa) { var k = modo() !== 'papel' && cot ? cot.v : 1; return faixa * k < 20 ? f2.format(v * k) : f0.format(v * k); }
+  async function lerCotacao() {
+    if (modo() === 'papel' || Date.now() - cotTent < COT_S * 1000) return;
+    cotTent = Date.now();
+    try {
+      var r = await fetch(COT_URL, { cache: 'no-store', credentials: 'omit' }), v = r.ok ? +(await r.json()).price : 0;
+      if (!(v > 0) || !isFinite(v)) return;
+      cot = { v: v, em: Date.now() }; store.set('cbCot', JSON.stringify(cot));
+      Array.prototype.forEach.call(document.querySelectorAll('apx-din'), function (el) { el.innerHTML = dinDentro(+el.dataset.v, el.dataset.f); });
+      Array.prototype.forEach.call(document.querySelectorAll('[data-eixo]'), function (el) { el.textContent = eixo(+el.dataset.eixo, +el.dataset.faixa); });
+    } catch (e) { /* sem cotação nova: vale a última, com a hora dela em cotTxt */ }
+  }
   /* casas de um preço: ~5-6 algarismos significativos, que é o tick da Binance Futures nessas faixas */
   function pxCasas(v) { var a = Math.abs(n(v)); return a >= 10000 ? 1 : a >= 1000 ? 2 : a >= 10 ? 3 : a >= 1 ? 4 : a >= 0.01 ? 5 : 7; }
   var fmt = {
@@ -70,9 +110,29 @@
     /* múltiplo de R com sinal: +0,12R · −0,40R */
     r: function (v) { v = n(v); return (v > 0 ? '+' : v < 0 ? MENOS : '') + f2.format(Math.abs(v)) + 'R'; },
     /* R$ e o número nunca se separam na quebra de linha (\u00a0): no celular saía "+R$" numa linha e "138,51" na outra */
-    brl: function (v) { v = n(v); return (v < 0 ? MENOS : '') + moeda() + '\u00a0' + f2.format(Math.abs(v)); },
+    brl: function (v) { return din(v, ''); },
     /* dinheiro com sinal explícito: P&L */
-    money: function (v) { v = n(v); return (v > 0 ? '+' : v < 0 ? MENOS : '') + moeda() + '\u00a0' + f2.format(Math.abs(v)); },
+    money: function (v) { return din(v, 's'); },
+    /* os mesmos dois em texto puro: "R$ 57,40 (US$ 10,00)" */
+    brlT: function (v) { return dinT(v, ''); },
+    moneyT: function (v) { return dinT(v, 's'); },
+    /* número grande, com o símbolo menor ao lado */
+    cur: function (v, comSinal) { return din(v, comSinal ? 'sc' : 'c'); },
+    /* P&L sem símbolo, para a barra estreita do dia a dia */
+    num: function (v) { return din(v, 'sn'); },
+    /* etiqueta desenhada no gráfico: a linha principal e, na conta em dólar, a linha do dólar ([] quando não há) */
+    etq: function (v) { v = n(v); return modo() === 'papel' || !cot ? { l: escreve(v, moeda(), 's'), usd: [] } : { l: escreve(v * cot.v, REAL, 's'), usd: [escreve(v, 'US$', 's')] }; },
+    /* no elemento vão data-eixo e data-faixa, para a cotação nova refazer a marca */
+    eixo: eixo,
+    /* volume do book (USDT) em milhares */
+    mil: function (v) { var d = modo() !== 'papel'; return (d && !cot ? 'US$' : REAL) + NB + f0.format(n(v) * (d && cot ? cot.v : 1) / 1000) + 'k'; },
+    /* a cotação que a tela está usando, com a hora; '' no papel, que não converte */
+    cotTxt: function () {
+      if (modo() === 'papel') return '';
+      if (!cot) return 'sem cotação do real agora: valores em dólar';
+      var h = new Date(cot.em).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
+      return '1 USDT = R$ ' + new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 }).format(cot.v) + ' às ' + h + (Date.now() - cot.em > 120000 ? ' (sem atualizar)' : '');
+    },
     /* o símbolo sozinho, para quem monta o número à mão (rótulo de campo, <span class="cur">) */
     moeda: moeda,
     pct: function (v, d) { v = n(v); var f = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: d == null ? 2 : d, maximumFractionDigits: d == null ? 2 : d }); return (v > 0 ? '+' : v < 0 ? MENOS : '') + f.format(Math.abs(v)) + '%'; },
@@ -292,7 +352,7 @@
         return estado;
       }
       var e = await r.json(), ant = estado;
-      e._em = Date.now(); estado = e; setOnline(true);
+      e._em = Date.now(); estado = e; setOnline(true); lerCotacao();
       eventos(ant, e);
       emit('estado', e);
       return e;

@@ -531,7 +531,7 @@ app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["*
 _CSP = ("default-src 'self'; script-src 'self'; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src https://fonts.gstatic.com; img-src 'self' data:; "
-        "connect-src 'self' https://arthur-dl380.taild8de53.ts.net; "
+        "connect-src 'self' https://arthur-dl380.taild8de53.ts.net https://data-api.binance.vision/api/v3/ticker/price; "
         "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 _CABECALHOS_SEGURANCA = {
     "Content-Security-Policy": _CSP,

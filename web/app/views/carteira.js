@@ -140,7 +140,7 @@
     }
     box.innerHTML = l.map(function (x) {
       var p = S.bo[x.id], pct = x.v / tot * 100, cls = x.tipo === 'livre' ? 'livre' : (x.tipo === 'dca' ? 'dca ' : '') + (x.pnl > 0 ? 'pos' : x.pnl < 0 ? 'neg' : '');
-      return '<div class="bo ' + cls + '" data-id="' + A.esc(x.id) + '" style="left:' + p.x.toFixed(1) + 'px;top:' + p.y.toFixed(1) + 'px;width:' + (2 * x.r).toFixed(0) + 'px;height:' + (2 * x.r).toFixed(0) + 'px;--fs:' + Math.max(11, Math.min(22, x.r / 3.2)).toFixed(0) + 'px" title="' + A.esc(x.nome + ' · ' + x.sub + ' · ' + F.brl(x.v) + (x.tipo === 'livre' ? '' : ' · P&L ' + F.money(x.pnl))) + '"><div><b>' + A.esc(x.nome) + '</b><span>' + F.f0(pct) + '%</span></div></div>';
+      return '<div class="bo ' + cls + '" data-id="' + A.esc(x.id) + '" style="left:' + p.x.toFixed(1) + 'px;top:' + p.y.toFixed(1) + 'px;width:' + (2 * x.r).toFixed(0) + 'px;height:' + (2 * x.r).toFixed(0) + 'px;--fs:' + Math.max(11, Math.min(22, x.r / 3.2)).toFixed(0) + 'px" title="' + A.esc(x.nome + ' · ' + x.sub + ' · ' + F.brlT(x.v) + (x.tipo === 'livre' ? '' : ' · P&L ' + F.moneyT(x.pnl))) + '"><div><b>' + A.esc(x.nome) + '</b><span>' + F.f0(pct) + '%</span></div></div>';
     }).join('');
   }
   function arrasto(box) {
@@ -164,7 +164,7 @@
     var eu = A.CONTA, h = e.equity_hist || [], ini = (e.banca || {}).inicial, cfg = e.config || {};
     var d0 = h.length ? A.ddmm(h[0].ts) : '—', ret = ini ? (e.equity_total / ini - 1) * 100 : 0;
     var desc = 'risco ' + F.f2((parseFloat(cfg.risco_por_trade) || 0) * 100) + '% · teto ' + F.f0((parseFloat(cfg.risco_aberto_max) || 0) * 100) + '% · TP ' + (String(cfg.tp_ativo) === '1' ? 'por estrutura' + (String(cfg.tp_resto_livre) === '1' ? ' (resto sem alvo)' : '') : 'off') + ' · trailing ' + (String(cfg.trailing_ativo) === '1' ? 'em ' + (cfg.trailing_unidade === 'R' ? 'R' : '%') : 'off') + (cfg.tendencia_filtro && cfg.tendencia_filtro !== 'off' ? ' · lado pelo diário' : '');
-    var minha = '<div class="card ct-conta is-on"><div class="card-head"><h2 class="h2">' + A.esc(A.NOME_CONTA) + '</h2><span class="count">esta</span></div><div class="v"><span class="cur">' + F.moeda() + '</span>' + F.f2(e.equity_total) + '</div>' +
+    var minha = '<div class="card ct-conta is-on"><div class="card-head"><h2 class="h2">' + A.esc(A.NOME_CONTA) + '</h2><span class="count">esta</span></div><div class="v">' + F.cur(e.equity_total) + '</div>' +
       '<div class="s"><span class="' + F.cls(ret) + '">' + F.money(e.equity_total - ini) + ' · ' + F.pct(ret) + '</span> sobre ' + F.brl(ini) + ' (curva desde ' + d0 + ')<br>' + A.esc(desc) + '</div></div>';
     /* [AB-2] as outras contas dividem UM cartão: com três contas, um cartão por conta empurraria a
        esteira do Real para fora da linha. Cada botão diz o nome e o papel da conta para onde leva. */
@@ -245,7 +245,7 @@
     var ty = function (v) { return pt + (1 - (v - lo) / (hi - lo)) * (H - pt - pb); };
     var NS = 'http://www.w3.org/2000/svg', mk = function (t, a) { var el = document.createElementNS(NS, t); for (var k in a) el.setAttribute(k, a[k]); svg.appendChild(el); return el; };
     svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
-    for (var g = 0; g < 4; g++) { var v = lo + (hi - lo) * (g + .5) / 4; mk('line', { x1: pl, x2: W - pr, y1: ty(v), y2: ty(v), 'class': 'g' }); mk('text', { x: pl - 8, y: ty(v) + 3.5, 'class': 'ax', 'text-anchor': 'end' }).textContent = sp < 20 ? F.f2(v) : F.f0(v); }
+    for (var g = 0; g < 4; g++) { var v = lo + (hi - lo) * (g + .5) / 4; mk('line', { x1: pl, x2: W - pr, y1: ty(v), y2: ty(v), 'class': 'g' }); mk('text', { x: pl - 8, y: ty(v) + 3.5, 'class': 'ax', 'text-anchor': 'end', 'data-eixo': v, 'data-faixa': sp }).textContent = F.eixo(v, sp); }
     [0, Math.floor((n - 1) / 2), n - 1].forEach(function (i, k) { mk('text', { x: tx(A.ts(h[i].ts)), y: H - 6, 'class': 'ax', 'text-anchor': k === 0 ? 'start' : k === 2 ? 'end' : 'middle' }).textContent = A.ddmm(h[i].ts); });
     var d = h.map(function (x, i) { return (i ? 'L' : 'M') + tx(A.ts(x.ts)).toFixed(1) + ' ' + ty(x.equity_total).toFixed(1); }).join(' ');
     mk('path', { d: d + ' L' + (W - pr) + ' ' + (H - pb) + ' L' + pl + ' ' + (H - pb) + ' Z', 'class': 'ar' });
@@ -282,7 +282,7 @@
     var ok = await A.dialogo({ titulo: 'Criar plano de DCA', ok: 'Criar plano', corpo: '<p>Compra spot de <b>' + F.brl(v) + '</b> em <b>' + A.esc(F.par(a)) + '</b> a cada <b>' + d + (d === 1 ? ' dia' : ' dias') + '</b>, sem alavancagem, na ' + A.NOME_CONTA + '. O primeiro aporte sai no próximo ciclo do worker.</p>' });
     if (!ok) return;
     /* recusa de regra (par inexistente, valor inválido) vem como {ok:false} com HTTP 200: virava "Plano criado" */
-    try { var r = await A.api('/dca', { ativo: a, valor_aporte: v, freq_dias: d }); if (r && r.ok === false) { A.toast('Plano recusado: ' + (r.erro || 'sem detalhe'), 'neg'); return; } A.toast('Plano DCA criado: ' + F.par(a) + ' ' + F.brl(v) + ' / ' + d + ' d'); A.carregar(); }
+    try { var r = await A.api('/dca', { ativo: a, valor_aporte: v, freq_dias: d }); if (r && r.ok === false) { A.toast('Plano recusado: ' + (r.erro || 'sem detalhe'), 'neg'); return; } A.toast('Plano DCA criado: ' + F.par(a) + ' ' + F.brlT(v) + ' / ' + d + ' d'); A.carregar(); }
     catch (err) { A.toast('Erro: ' + A.erroTxt(err), 'neg'); }
   }
   var aportando = false;
