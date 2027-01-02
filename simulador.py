@@ -347,6 +347,11 @@ def _checar_tetos(con, g, valor_reais, risco_novo, exp_max, exige_auto=False):
     tinha lido `auto_trade=1` e estava na rede abria posição DEPOIS do pânico, e o pânico não
     volta para fechar o que nasceu depois dele.
     """
+    # [PQ-1] Parada de queda em vigor: ninguém abre, nem o bot nem o dono pelo painel. Lido aqui,
+    # sob o `_abrir_lock`, porque é sob ele que `parada.verificar` grava a marca.
+    p = con.execute("SELECT valor FROM config WHERE chave='parada_queda_em'").fetchone()
+    if p and str(p["valor"] or "").strip():
+        raise ValueError("trava da parada de queda — a conta não abre até ser liberada no servidor")
     if exige_auto and not _auto_ligado(con):
         raise ValueError("auto-trader desligado durante o ciclo — entrada do bot cancelada")
     abertas = ([dict(r) for r in con.execute("SELECT valor_reais,alavancagem,entrada,stop,direcao "

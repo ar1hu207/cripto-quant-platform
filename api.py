@@ -41,6 +41,7 @@ import cascata
 import chance
 import execucao
 import logbot
+import parada
 import push
 import tendencia
 import termometro
@@ -171,6 +172,14 @@ def worker():
             except Exception as e:
                 _health["erros"] += 1
                 log(f"[SC-1] saída por cascata falhou: {type(e).__name__}: {e}", "error")
+            # [PQ-1] Parada de queda: depois da marcação (o patrimônio é o de agora) e antes do
+            # auto-trader, que já encontra o robô desligado. A batida é a do pânico: fechar tudo
+            # numa corretora lenta passa dos 300 s do watchdog.
+            try:
+                parada.verificar(batida=lambda: _sd_notify(b"WATCHDOG=1"))
+            except Exception as e:
+                _health["erros"] += 1
+                log(f"[PQ-1] parada de queda falhou: {type(e).__name__}: {e}", "error")
             # [F-9] o gestor de saída só roda no ciclo quando o auto-trader PODE agir sobre ele;
             # com o trailing ligado (o vivo), quem pede é o painel, sob demanda (`GET /saidas`).
             saidas = _calcular_saidas() if _saidas_decidem(db.get_config()) else []
@@ -680,6 +689,9 @@ CONFIG_CATALOGO = {
     "corretora_nocional_max": ("float", 5.0, 100000.0),
     "banca_alocada":        ("float", 10.0, 1000000.0),
     "perda_total_max":      ("float", 0.0, 1000000.0),     # 0 = sem teto (só aceito fora de `binance`)
+    # [PQ-1] parada de queda (parada.py). `parada_queda_em` é ESTADO e fica fora, como a trava.
+    "parada_queda":         ("float", 0.0, 0.95),
+    "parada_queda_desde":   ("data",),
     "corretora_stop_adocao": ("float", 0.002, 0.2),
     "corretora_trailing_passo_r": ("float", 0.02, 2.0),
     "noite_ativo":          ("bool",),
@@ -1017,6 +1029,17 @@ CONFIG_RACIONAL = {
         "o auto-trader. É sticky e não tem virada de dia: só solta quando o dono SOBE o teto "
         "(fica na auditoria). Existe porque a trava diária limita o dia e nada limitava a "
         "soma dos dias."),
+    "parada_queda": (
+        "VIVO 0 (desligada). Fração abaixo do maior patrimônio em que a conta desliga o robô, "
+        "cancela as ordens e FECHA todas as posições (0.40 = 40%). As outras travas só impedem de "
+        "abrir. Exige duas leituras seguidas, para um preço torto não fechar a conta. Depois dela "
+        "nada abre, nem à mão, e só solta no servidor (`python -m execucao parada LIBERAR`), que "
+        "recomeça o pico dali e não religa o robô. Na corretora, saque baixa a banca do livro e "
+        "conta como queda."),
+    "parada_queda_desde": (
+        "VIVO 2026-12-31. Data a partir da qual o pico da parada de queda conta (vazio = a curva "
+        "inteira). Decisão do dono em 31/12: a queda de dezembro não entra. Adiantar a data baixa "
+        "o pico e afrouxa a parada, por isso na conta do dinheiro só muda no servidor."),
     "noite_ativo": (
         "VIVO 0. Com 1, entre `noite_inicio` e `noite_fim` a conta em corretora não abre, "
         "cancela as entradas pendentes e entrega o trailing à Binance (ordem nativa, em % do "
@@ -1483,6 +1506,7 @@ def status():
             # stops repostos. Só nela: no papel o dicionário fica parado e eram 290 bytes a
             # mais a cada leitura do Apollo, nas três contas (revisão de 26/11).
             **({"corretora": execucao.saude} if execucao.real() else {}),
+            **({"parada_queda": pq} if (pq := parada.estado()) else {}),      # [PQ-1]
             "saudavel": not (cego or cego_pos),
             "posicoes_abertas": len(db.listar("posicoes", 100, "WHERE status='aberta'"))}
 
@@ -1519,7 +1543,10 @@ def reset(req: ResetReq):
         if c.execute("SELECT 1 FROM trades WHERE corretora='binance' LIMIT 1").fetchone():
             raise HTTPException(409, "este banco tem histórico de dinheiro real e não é "
                                      "resetável. Arquive o arquivo e suba um banco novo.")
-    tabelas = ["sinais", "posicoes", "trades", "equity"]
+    if parada.marca(db.get_config()):       # [PQ-1] o reset seria um LIBERAR pela senha do painel
+        raise HTTPException(409, "parada de queda em vigor: libere no servidor antes "
+                                 "(python -m execucao parada LIBERAR).")
+    tabelas = ["sinais", "posicoes", "trades", "equity", "parada_pico"]
     if req.incluir_dca:
         tabelas.append("dca")
     with db.conectar() as c:                    # tudo numa transação só: reset pela metade
@@ -2457,6 +2484,7 @@ _csrf_log = {"em": float("-inf")}
 # chave -> True se 0 quer dizer "sem teto" (então zerar é o afrouxamento máximo).
 LIMITES_DINHEIRO = {
     "corretora_nocional_max": False, "banca_alocada": False, "perda_total_max": True,
+    "parada_queda": True,
     "risco_por_trade": False, "risco_aberto_max": True, "exposicao_max": True,
     "limite_perda_dia": False, "alavancagem_padrao": False, "auto_lev_max": False,
     "auto_max_posicoes": False, "auto_max_valor_frac": False,
@@ -2495,6 +2523,21 @@ def _num_limite(chave, v):
     return float("inf") if LIMITES_DINHEIRO[chave] and x <= 0 else x
 
 
+def _parada_em_vigor(aceitos, vigente, local):
+    """[PQ-1] O que o lote não pode fazer com a parada de queda em vigor, em QUALQUER conta. Ligar
+    o robô é recusado também no servidor: primeiro se libera, e são dois atos de propósito."""
+    if not parada.marca(vigente):
+        return []
+    recusa = []
+    if str(aceitos.get("auto_trade", "0")) in _LIGADO:
+        recusa.append("'auto_trade': parada de queda em vigor. No servidor, libere antes: "
+                      "python -m execucao parada LIBERAR (na R, deploy/r.sh parada LIBERAR)")
+    for k in ("parada_queda", "parada_queda_desde"):
+        if not local and k in aceitos and not db._igual_cfg(aceitos[k], vigente.get(k, "")):
+            recusa.append(f"'{k}': com a parada em vigor, só muda no servidor")
+    return recusa
+
+
 def _so_aperta(aceitos, vigente, local=False):
     """O que o lote AFROUXA na conta que pode operar dinheiro, como lista de recusas (vazia =
     pode).
@@ -2505,9 +2548,13 @@ def _so_aperta(aceitos, vigente, local=False):
     papel (sem `CORRETORA_HABILITADA`) nada muda: não há dinheiro a proteger."""
     final = {**vigente, **aceitos}
     em_binance = str(final.get("corretora") or "papel") == "binance"
+    recusados = _parada_em_vigor(aceitos, vigente, local)
     if local or not (em_binance or execucao.habilitada()):
-        return []
-    recusados = _troca_motor(aceitos, vigente)
+        return recusados
+    recusados += _troca_motor(aceitos, vigente)
+    if "parada_queda_desde" in aceitos and aceitos["parada_queda_desde"] != vigente.get("parada_queda_desde", ""):
+        recusados.append("'parada_queda_desde': na conta do dinheiro só muda no servidor "
+                         f"(deploy/r.sh config parada_queda_desde={aceitos['parada_queda_desde']})")
     # O canal de alerta é por onde o dono SABE que algo deu errado. Trocá-lo pela senha do
     # painel cegava o dono antes de ligar o bot; nesta conta, só no servidor.
     for k in ("telegram_token", "telegram_chat_id"):

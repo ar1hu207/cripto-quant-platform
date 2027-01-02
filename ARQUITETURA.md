@@ -734,6 +734,7 @@ cancelado. `FINISHED` só é "executada" com `actualQty` > 0. O funding vem em j
 | Trocar de corretora exige `auto_trade=0` e roda sob o lock de abertura (o lock é do processo: pela linha de comando, que é outro processo, quem protege é o `auto_trade=0`) | `execucao.trocar_modo`, `api._gravar_config` |
 | POST de navegador (com `Origin`) só em JSON: formulário de outra página não alcança `/panico` | `api.auth_basica` |
 | Teto de perda TOTAL, sticky: só solta quando o dono SOBE o teto (no servidor) | `execucao.guarda_total` |
+| Parada de queda (`[PQ-1]`, qualquer conta, nasce desligada): patrimônio `parada_queda` abaixo do pico em dois ciclos seguidos desliga o robô e FECHA tudo; só solta com `parada LIBERAR` no servidor, que não religa | `parada.py`, `simulador._checar_tetos`, `api._parada_em_vigor` |
 | Limite de nocional por ordem, antes da rede | `corretora_nocional_max` |
 | `/reset` recusado em modo corretora e em banco com histórico de `binance` | `api.reset` |
 | `/panico` cancela e fecha LÁ, e varre a conta. Sem o serviço: `deploy/panico.sh` para a unit e fala direto com a corretora, sempre como `cripto-r`, sem `source` de arquivo e sem senha na linha de comando | `execucao.panico`, `deploy/panico.sh` |

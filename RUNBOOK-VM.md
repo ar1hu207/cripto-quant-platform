@@ -103,6 +103,17 @@ sudo -u cripto-r bash /opt/cripto-r/app/deploy/r.sh config dx_ativo=0 dx_exclusi
 O tamanho, os tetos, a noite e o 0x0 automático não fazem parte da troca: são limites desta conta.
 O coletor de liquidações precisa de até 15 min de mensagens; antes disso o decisor lê "n/d".
 
+**Parada de queda (`parada_queda`, qualquer conta).** Fração abaixo do pico em que a conta desliga o
+robô e fecha tudo. Nasce 0 (desligada). O pico conta de `parada_queda_desde` em diante (31/12/2026):
+olhe `dispara_em` antes de ligar o robô. Na R:
+
+```bash
+sudo -u cripto-r bash /opt/cripto-r/app/deploy/r.sh config parada_queda=0.40
+sudo -u cripto-r bash /opt/cripto-r/app/deploy/r.sh parada            # pico, queda e onde dispara
+# depois que ela disparou e você entendeu o motivo (o pico recomeça do patrimônio de agora):
+sudo -u cripto-r bash /opt/cripto-r/app/deploy/r.sh parada LIBERAR    # solta, e NÃO religa o robô
+```
+
 **Pânico sem painel:** `sudo cripto-panico-r`. Tenta o serviço; se ele não confirmar, PARA a
 unit e fecha direto na corretora. A unit fica parada no fim: religar é ato seu. A cópia de root
 sai do checkout de root, e de novo a cada deploy em que `deploy/panico.sh` mudar (leia o diff):
