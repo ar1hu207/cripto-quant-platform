@@ -18,7 +18,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var esc = A.esc;
   function ic(n, cls) { return '<svg class="ic' + (cls ? ' ' + cls : '') + '" aria-hidden="true"><use href="#i-' + n + '"/></svg>'; }
-  function cur(v, sinal) { var a = Math.abs(v || 0); return (sinal ? (v > 0 ? '+' : v < 0 ? '−' : '') : (v < 0 ? '−' : '')) + '<span class="cur">' + F.moeda() + '</span>' + F.f2(a); }
+  function cur(v, sinal) { return F.cur(v, sinal); }
   function chipLado(d, extra) { return '<span class="chip ' + (d === 'LONG' ? 'long' : 'short') + '">' + esc(d) + (extra ? ' ' + esc(extra) : '') + '</span>'; }
   function p1(v) { return F.f1(+v || 0); }
   /* contagem num título: a Syne desenha o zero como a letra "o" ("Sinais · o"), então o número vai em mono */
@@ -173,7 +173,7 @@
   async function executaPanico() {
     try {
       var r = await A.api('/panico', {});
-      A.toast('Pânico: ' + r.fechadas + (r.fechadas === 1 ? ' posição fechada' : ' posições fechadas') + (r.ordens_canceladas ? ' · ' + r.ordens_canceladas + (r.ordens_canceladas === 1 ? ' ordem cancelada' : ' ordens canceladas') : '') + A.panicoVarridas(r) + ' · P&L ' + F.money(r.pnl) + ' · auto desligado', 'neg');
+      A.toast('Pânico: ' + r.fechadas + (r.fechadas === 1 ? ' posição fechada' : ' posições fechadas') + (r.ordens_canceladas ? ' · ' + r.ordens_canceladas + (r.ordens_canceladas === 1 ? ' ordem cancelada' : ' ordens canceladas') : '') + A.panicoVarridas(r) + ' · P&L ' + F.moneyT(r.pnl) + ' · auto desligado', 'neg');
       A.carregar();
       /* posição que falhou ao fechar volta nomeada em `falhas`: um toast de 3 s não basta para isso */
       var fl = r.falhas || [];
@@ -189,7 +189,7 @@
     try {
       var r = await A.api('/fechar', { id: p.id });
       if (r.ok === false) { A.toast(r.erro, 'neg'); return false; }
-      A.toast(r.pnl == null ? 'Posição já estava fechada' : 'Posição fechada · P&L ' + F.money(r.pnl)); A.carregar(); return true;
+      A.toast(r.pnl == null ? 'Posição já estava fechada' : 'Posição fechada · P&L ' + F.moneyT(r.pnl)); A.carregar(); return true;
     } catch (err) { A.toast('Erro: ' + A.erroTxt(err), 'neg'); return false; }
   }
   /* [TP-5] apertar o stop é irreversível e, na conta real, mexe numa ordem: pede o arraste como o fechar */
@@ -341,10 +341,10 @@
     var curto = dur < 2 * 86400000, lbl = function (t) { var s = new Date(t).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).replace(',', ''); return curto ? s.slice(6) : s.slice(0, 5); };
     var ticks = '', n = 3;
     for (var i = 0; i < n; i++) { var tt = t0 + dur * i / (n - 1); ticks += '<text class="ax" x="' + X(tt).toFixed(1) + '" y="' + (H - 3) + '" text-anchor="' + (i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle') + '">' + lbl(tt) + '</text>'; }
-    el.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Curva de equity de ' + lbl(t0) + ' a ' + lbl(t1) + ', mínimo ' + F.brl(lo) + ', máximo ' + F.brl(hi) + '">' +
+    el.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Curva de equity de ' + lbl(t0) + ' a ' + lbl(t1) + ', mínimo ' + F.brlT(lo) + ', máximo ' + F.brlT(hi) + '">' +
       '<line class="g" x1="0" x2="' + W + '" y1="' + Y(hi).toFixed(1) + '" y2="' + Y(hi).toFixed(1) + '"/><line class="g" x1="0" x2="' + W + '" y1="' + Y(lo).toFixed(1) + '" y2="' + Y(lo).toFixed(1) + '"/>' +
       '<path class="ar" d="' + ar + '"/><path class="ln" d="' + d + '"/>' + ticks +
-      '<text class="ax" x="' + (W - 2) + '" y="' + (Y(hi) - 3).toFixed(1) + '" text-anchor="end">' + F.f2(hi) + '</text><text class="ax" x="' + (W - 2) + '" y="' + (Y(lo) - 4).toFixed(1) + '" text-anchor="end">' + F.f2(lo) + '</text>' +
+      '<text class="ax" x="' + (W - 2) + '" y="' + (Y(hi) - 3).toFixed(1) + '" text-anchor="end" data-eixo="' + hi + '" data-faixa="0">' + F.eixo(hi, 0) + '</text><text class="ax" x="' + (W - 2) + '" y="' + (Y(lo) - 4).toFixed(1) + '" text-anchor="end" data-eixo="' + lo + '" data-faixa="0">' + F.eixo(lo, 0) + '</text>' +
       '<g id="cv-m" visibility="hidden"><line class="cross" id="cv-x" y1="' + pt + '" y2="' + (H - pb) + '"/><circle class="dot" id="cv-d" r="3.5"/></g></svg><div class="tip" id="cv-tip" hidden></div>';
     var svg = el.querySelector('svg'), tip = el.querySelector('#cv-tip'), cx = el.querySelector('#cv-x'), dt = el.querySelector('#cv-d'), mk = el.querySelector('#cv-m');
     function mostra(ev) {
@@ -380,7 +380,7 @@
     destroy: function () { (this.timers || []).forEach(clearInterval); },
     update: function (e) {
       var rg = e.risco || {}, m = e.metricas || {}, cfg = e.config || {}, eq = e.equity_total, pd = rg.pnl_dia || 0, base = eq - pd;
-      $('p-eq-l').textContent = 'Equity · início do dia ' + F.brl(base);
+      $('p-eq-l').innerHTML = 'Equity · início do dia ' + F.brl(base) + (F.cotTxt() ? '<br><span class="cot">' + F.cotTxt() + '</span>' : '');
       A.contar($('p-eq'), eq, function (v) { return cur(v); });
       /* P&L do dia = equity agora − 1º retrato do dia (a base da trava). Decomposto como no desktop:
          pnl_dia = fechado hoje + (aberto agora − aberto às 00h). */
@@ -534,6 +534,7 @@
         row('Entrada ~', F.px(s.preco)) +
         row('Stop sugerido', F.px(s.stop_sugerido) + ' · ' + F.f2(c.sd * 100) + '%') +
         row('R efetivo<small>min(stop, liquidação)</small>', '<span class="' + (P.liqAntes ? 'warn' : '') + '">' + F.f2(P.sdEf * 100) + '%</span>') +
+        (A.modo() === 'papel' ? '' : row('Valor do trade', F.brl(v))) +
         row('Nocional', F.brl(P.nocional)) +
         row('Perda no pior caso<small>com taxa nos dois lados</small>', '<b class="neg">' + F.brl(P.perda) + '</b> · ' + F.f2(P.perdaPct) + '%' + (P.margemInteira ? ' · margem inteira' : '')) +
         (x ? row('Exposição após este trade', '<span class="' + (x.estoura ? 'neg' : '') + '">' + F.brl(x.nt) + ' / ' + F.brl(x.tt) + '</span>') : '') +
@@ -556,7 +557,7 @@
       try {
         var r = await A.api('/confirmar', { sinal_id: s.id, valor_reais: v, alavancagem: l });
         if (r && r.ok === false) { A.toast(r.erro, 'neg'); return false; }
-        A.toast(r.tipo === 'ordem' ? 'Ordem post-only colocada: ' + F.par(s.ativo) + ' ' + s.direcao + ' · ' + F.brl(v) + ' @ ' + l + 'x' : s.direcao + ' ' + F.par(s.ativo) + ' aberto · ' + F.brl(v) + ' @ ' + l + 'x');
+        A.toast(r.tipo === 'ordem' ? 'Ordem post-only colocada: ' + F.par(s.ativo) + ' ' + s.direcao + ' · ' + F.brlT(v) + ' @ ' + l + 'x' : s.direcao + ' ' + F.par(s.ativo) + ' aberto · ' + F.brlT(v) + ' @ ' + l + 'x');
         A.carregar(); setTimeout(function () { location.hash = '#operar'; }, 700); return true;
       } catch (err) { A.toast('Erro: ' + A.erroTxt(err), 'neg'); return false; }
       finally { this.busy = false; }
@@ -898,8 +899,8 @@
     },
     update: function (e) {
       var m = e.metricas || {}, tem = !!m.n_trades, xr = A.expR(m), dd = m.max_drawdown || 0, banca = e.banca || {};
-      $('ct-pnl').className = 'eq ' + F.cls(m.pnl_total); $('ct-pnl').textContent = F.money(m.pnl_total);
-      $('ct-sub').textContent = (m.n_trades || 0) + ' trades · taxas ' + F.brl(m.taxa_total) + ' · banca inicial ' + F.brl(banca.inicial);
+      $('ct-pnl').className = 'eq ' + F.cls(m.pnl_total); $('ct-pnl').innerHTML = F.money(m.pnl_total);
+      $('ct-sub').innerHTML = (+m.n_trades || 0) + ' trades · taxas ' + F.brl(m.taxa_total) + ' · banca inicial ' + F.brl(banca.inicial);
       var L = [['Win rate', tem ? F.f1(m.win_rate) + '%' : '—', '', 'trades com P&L > 0 ÷ trades'],
         ['Profit factor', !tem ? '—' : m.profit_factor >= 999 ? '∞' : F.f2(m.profit_factor), '', 'soma dos ganhos ÷ soma das perdas'],
         ['Ganho médio', F.money(m.ganho_medio), 'pos', ''], ['Perda média', F.money(m.perda_media), 'neg', ''],
@@ -937,7 +938,7 @@
       var mx = Math.max.apply(null, dias.map(function (x) { return Math.abs(x.pnl); })) || 1;
       var bars = dias.map(function (x) {
         var fora = ini && x.k <= ini, alt = (Math.abs(x.pnl) / mx * 100).toFixed(1) + '%';
-        return '<div class="c' + (x.k === hk ? ' hoje' : '') + '" title="' + A.ddmm(x.k) + ': ' + (fora ? 'fora da cobertura' : x.n ? F.money(x.pnl) + ', ' + x.n + ' trades' : 'sem trade') + '"><i class="u" style="height:' + (x.pnl > 0 && !fora ? alt : '0') + '"></i><i class="d" style="height:' + (x.pnl < 0 && !fora ? alt : '0') + '"></i></div>';
+        return '<div class="c' + (x.k === hk ? ' hoje' : '') + '" title="' + A.ddmm(x.k) + ': ' + (fora ? 'fora da cobertura' : x.n ? F.moneyT(x.pnl) + ', ' + x.n + ' trades' : 'sem trade') + '"><i class="u" style="height:' + (x.pnl > 0 && !fora ? alt : '0') + '"></i><i class="d" style="height:' + (x.pnl < 0 && !fora ? alt : '0') + '"></i></div>';
       }).join('');
       var lbls = dias.map(function (x) { return '<span>' + A.ddmm(x.k).slice(0, 2) + '</span>'; }).join('');
       var soma = function (n) { return dias.slice(-n).reduce(function (a, x) { return a + x.pnl; }, 0); };

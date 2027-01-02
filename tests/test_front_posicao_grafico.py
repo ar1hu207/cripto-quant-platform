@@ -20,7 +20,7 @@ def _roda(pos, corpo):
         pytest.skip("sem node")
     pos = dict(pos)
     pos["tps"] = json.dumps(pos.pop("plano")) if pos.get("plano") else None
-    js = ("var S=String;global.window={APX:{fmt:{px:S,money:S,cls:S,f0:S,f1:S},on:function(){},cor:S,rgba:S,"
+    js = ("var S=String;global.window={APX:{fmt:{px:S,money:S,etq:function(v){return{l:(S)(v),usd:[]}},cls:S,f0:S,f1:S},on:function(){},cor:S,rgba:S,"
           "ts:function(){return new Date(2000e3)}},matchMedia:function(){return{matches:false}}};"
           "global.document={documentElement:{style:{setProperty:function(){}}},addEventListener:function(){}};"
           "global.localStorage={getItem:function(){return null},setItem:function(){}};"

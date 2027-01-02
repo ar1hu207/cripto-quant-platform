@@ -272,7 +272,7 @@
       if (!S || S.ativo !== ativo) return;
       if (!b) { $('op-book').innerHTML = '<div class="empty">Book indisponível para ' + A.esc(F.par(ativo)) + '.</div>'; return; }
       var lado = b.lado_grande === 'COMPRA' ? 'pos' : b.lado_grande === 'VENDA' ? 'neg' : '';
-      var k = function (v) { return 'R$\u00a0' + F.f0((v || 0) / 1000) + 'k'; };
+      var k = F.mil;
       $('op-book').innerHTML = '<div class="bk-row"><span>Pressão no book (±1%)</span><span><span class="pos">' + F.f1(b.pressao_compra) + '% compra</span> · <span class="neg">' + F.f1(100 - b.pressao_compra) + '% venda</span></span></div>' +
         '<div class="bk-bar" aria-hidden="true"><i style="width:' + Math.max(0, Math.min(100, b.pressao_compra)) + '%"></i><b></b></div>' +
         '<div class="bk-row"><span>Fluxo taker</span><span class="' + (b.fluxo_comprador >= 50 ? 'pos' : 'neg') + '">' + F.f1(b.fluxo_comprador) + '% comprando</span></div>' +

@@ -129,10 +129,11 @@
     var tps = (al ? al.itens : []).filter(function (o) { return !o.feito && !o.pulado; });
     var sAb = +p.stop_abertura || stop, perda = sAb ? -k.lucro(k.q0, sAb) : 0, rr = al && !al.semAlvo && perda > 0 ? al.total / perda : null;
     var nStop = stop ? k.lucro(k.aberta, stop) : null, ganho = !!stop && k.d * (stop - k.ent) > 0;
-    var itens = [{ tipo: 'entrada', preco: k.ent, cor: +p.pnl >= 0 ? 'pos' : 'neg', curto: [p.direcao + ' ' + F.money(p.pnl)],
-      longo: [p.direcao + ' ' + F.f0(p.alavancagem) + 'x · ' + F.money(p.pnl)].concat(rr ? ['risco/retorno ' + F.f1(rr)] : []) }];
-    if (stop) itens.push({ tipo: 'stop', preco: stop, cor: nStop >= 0 ? 'pos' : 'neg', valor: nStop, curto: ['Stop ' + F.money(nStop)], longo: ['Stop ' + F.money(nStop) + ' · ' + dist(stop)] });
-    tps.forEach(function (o) { itens.push({ tipo: 'tp', preco: o.preco, cor: 'pos', valor: o.lucro, curto: ['TP' + o.n + ' ' + F.money(o.lucro)], longo: ['TP' + o.n + ' ' + F.money(o.lucro) + ' · ' + dist(o.preco)] }); });
+    var e0 = F.etq(p.pnl), eS = F.etq(nStop);           /* canvas: texto puro, o dólar vai numa linha própria */
+    var itens = [{ tipo: 'entrada', preco: k.ent, cor: +p.pnl >= 0 ? 'pos' : 'neg', curto: [p.direcao + ' ' + e0.l].concat(e0.usd),
+      longo: [p.direcao + ' ' + F.f0(p.alavancagem) + 'x · ' + e0.l].concat(e0.usd, rr ? ['risco/retorno ' + F.f1(rr)] : []) }];
+    if (stop) itens.push({ tipo: 'stop', preco: stop, cor: nStop >= 0 ? 'pos' : 'neg', valor: nStop, curto: ['Stop ' + eS.l].concat(eS.usd), longo: ['Stop ' + eS.l + ' · ' + dist(stop)].concat(eS.usd) });
+    tps.forEach(function (o) { var t = F.etq(o.lucro); itens.push({ tipo: 'tp', preco: o.preco, cor: 'pos', valor: o.lucro, curto: ['TP' + o.n + ' ' + t.l].concat(t.usd), longo: ['TP' + o.n + ' ' + t.l + ' · ' + dist(o.preco)].concat(t.usd) }); });
     var px = itens.map(function (i) { return i.preco; });
     return { direcao: p.direcao, entrada: k.ent, stop: stop, stopNoLucro: ganho, rr: rr, fim: tps.length ? Math[k.d > 0 ? 'max' : 'min'].apply(null, tps.map(function (o) { return o.preco; })) : null,
       aberto: p.aberto_em, itens: itens, min: Math.min.apply(null, px), max: Math.max.apply(null, px) };
